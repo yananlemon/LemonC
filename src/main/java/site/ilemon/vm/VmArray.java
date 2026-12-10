@@ -14,17 +14,25 @@ public class VmArray {
     /** 数组长度 */
     private final int length;
 
+    /** 数组元素类型标签 */
+    private final Value.Type elementType;
+
     public VmArray(int length) {
         this(length, Value.Type.NULL);
     }
 
     public VmArray(int length, Value.Type elementType) {
         this.length = length;
+        this.elementType = elementType == null ? Value.Type.NULL : elementType;
         this.elements = new Value[length];
         // 初始化为 Lemon/JVM 一致的数组默认值。
         for (int i = 0; i < length; i++) {
-            elements[i] = defaultValue(elementType);
+            elements[i] = defaultValue(this.elementType);
         }
+    }
+
+    public Value.Type getElementType() {
+        return elementType;
     }
 
     private Value defaultValue(Value.Type elementType) {

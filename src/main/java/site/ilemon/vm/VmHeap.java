@@ -1,5 +1,6 @@
 package site.ilemon.vm;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -71,6 +72,11 @@ public class VmHeap {
      */
     public int length(int ref) {
         return getArray(ref).getLength();
+    }
+
+    /** 返回当前堆中所有已分配数组的只读视图，供调试器与可视化工具检视。 */
+    public Map<Integer, VmArray> getArraysView() {
+        return Collections.unmodifiableMap(arrays);
     }
 
     private VmArray getArray(int ref) {

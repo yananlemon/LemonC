@@ -19,6 +19,7 @@ import site.ilemon.parser.Parser;
 import site.ilemon.parser.ParseDiagnostic;
 import site.ilemon.parser.ParseResult;
 import site.ilemon.semantic.SemanticVisitor;
+import site.ilemon.studio.StudioServer;
 import site.ilemon.typedast.TypedAst;
 import site.ilemon.vm.LemonVm;
 import site.ilemon.vm.RuntimeStack;
@@ -48,6 +49,32 @@ public class LemonC {
 
     public static synchronized int run(String[] args, PrintStream out, PrintStream err) {
         try {
+            if (args != null && args.length > 0 && "--studio".equals(args[0])) {
+                String host = "0.0.0.0";
+                int port = StudioServer.DEFAULT_PORT;
+                boolean openWindow = true;
+                for (int i = 1; i < args.length; i++) {
+                    if ("--port".equals(args[i]) && i + 1 < args.length) {
+                        port = Integer.parseInt(args[++i]);
+                    } else if ("--host".equals(args[i]) && i + 1 < args.length) {
+                        host = args[++i];
+                    } else if ("--no-open".equals(args[i])) {
+                        openWindow = false;
+                    }
+                }
+                StudioServer server = new StudioServer(host, port, new File("examples"));
+                server.start();
+                out.println("LemonC Teaching Studio v2.0 started at " + server.getUrl() + " (bound to " + host + ":" + server.getPort() + ")");
+                if (openWindow) {
+                    StudioServer.launchDesktopWindow(server.getUrl());
+                }
+                try {
+                    Thread.currentThread().join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return 0;
+            }
             CompilerOptions options = CompilerOptions.parse(args, err);
             if (options == null) {
                 usage(err);
