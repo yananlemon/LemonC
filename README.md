@@ -9,7 +9,7 @@ It compiles Lemon source code through lexical analysis, recursive descent parsin
 LemonC 是一个面向编译原理教学与实践的小型 C-like 编译器。它不是只停留在 AST 或三地址码展示层，而是把 `.lemon` 源程序降低到类型化 LemonIR，再分别生成 JVM 字节码或 LemonVM 字节码，并用双后端输出一致性做端到端回归验证。
 
 ```text
-Java 8+ | Maven | LemonIR | JVM + LemonVM | 349 tests passing | 86 examples | Apache-2.0
+Java 8+ | Maven | LemonIR | JVM + LemonVM | 393 tests passing | 87 examples | Apache-2.0
 ```
 
 ## Why LemonC
@@ -20,7 +20,7 @@ Java 8+ | Maven | LemonIR | JVM + LemonVM | 349 tests passing | 86 examples | Ap
 | Real backend execution | Examples compile to `.class` for JVM and to LemonVM bytecode for the custom VM |
 | Classic compiler theory | Recursive descent parsing, syntax-to-Typed-AST analysis, backpatching, stack-machine codegen |
 | Teaching-friendly visibility | CLI can dump tokens, Typed-AST, LemonIR, and LemonVM bytecode |
-| Regression confidence | 86 example programs are checked against real JVM and LemonVM stdout |
+| Regression confidence | 87 example programs are checked against real JVM and LemonVM stdout |
 | Small enough to read | A compact codebase for students who want to understand a whole compiler |
 
 ## At A Glance
@@ -129,7 +129,7 @@ flowchart TB
 | `site.ilemon.typedast` | `TypedAst` | Define immutable typed nodes, resolved symbols, and semantic `ErrorType` |
 | `site.ilemon.optimizer` | `AstOptimizer` | Perform safe Typed-AST simplifications |
 | `site.ilemon.ir` | `AstToIrTranslator`, `IrVerifier`, `IrToJvmTranslator`, `IrToVmTranslator` | Define typed LemonIR and lower it to JVM or LemonVM backends |
-| `site.ilemon.codegen` | `ByteCodeGenerator`, `TranslatorVisitor` | Write Jasmin assembly; `TranslatorVisitor` is the older direct AST-to-JVM path kept for tests/reference |
+| `site.ilemon.codegen` | `ByteCodeGenerator`, `TranslatorVisitor` | Write Jasmin assembly; `TranslatorVisitor` adapts legacy callers to the shared IR pipeline |
 | `site.ilemon.codegen.ast` | `Ast`, `Label` | Define backend JVM instruction-level IR |
 | `site.ilemon.vm` | `LemonVm`, `VmBytecodeParser`, `RuntimeStack`, `Value` | Execute LemonVM bytecode |
 | `site.ilemon.compiler` | `LemonC`, `AstPrinter`, `IrPrinter` | CLI entrypoint and teaching-friendly dumps |
@@ -140,7 +140,16 @@ historical review snapshots and design proposals.
 
 ## Backpatching In Action
 
-The legacy direct JVM translator uses classic backpatching for boolean expressions and flow-control statements. The current LemonIR pipeline represents short-circuit boolean logic as explicit control-flow blocks before lowering to each backend.
+The shared Typed-AST-to-LemonIR translator uses linked backpatch lists for **every control-flow jump**: true/false chains, statement next chains, and loop break/continue chains. Each jump starts without a target and is patched exactly once. Both backends and the legacy compatibility entry point use this implementation.
+
+Run the [nested-loop and short-circuit demo](examples/BackpatchDemo.lemon):
+
+```sh
+java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar examples/BackpatchDemo.lemon --run-vm --no-optimize --dump-backpatch --dump-ir --dump-cfg
+```
+
+This prints chain creation/merge/patch events, final IR, a DOT control-flow graph, and `1 3 total=12`.
+See [the backpatching design and acceptance rules](docs/BACKPATCHING_CONTROL_FLOW.md).
 
 For:
 
@@ -197,8 +206,8 @@ mvn clean test
 Current coverage:
 
 ```text
-Tests run: 349, Failures: 0, Errors: 0, Skipped: 0
-86 root examples verified by real JVM execution and LemonVM execution
+Tests run: 393, Failures: 0, Errors: 0, Skipped: 0
+87 root examples verified by real JVM execution and LemonVM execution
 ```
 
 ## More Real Examples
@@ -375,9 +384,9 @@ class Demo {
 |---|---:|---|
 | `AllExamplesJvmTest` | 1 | Compile every root example to `.class`, run JVM, compare stdout |
 | `AllExamplesVmTest` | 1 | Compile every root example to LemonVM bytecode, run LemonVM, compare stdout |
-| `AstOptimizerTest` | 10 | Verify Typed-AST optimization behavior |
-| `AstToIrTranslatorTest` | 1 | Reject unresolved symbols at the Typed-AST/IR boundary |
-| `BackendEquivalenceTest` | 6 | Compare JVM and LemonVM outputs through the shared LemonIR path |
+| `AstOptimizerTest` | 17 | Verify Typed-AST optimization behavior |
+| `AstToIrTranslatorTest` | 2 | Reject unresolved symbols at the Typed-AST/IR boundary |
+| `BackendEquivalenceTest` | 20 | Compare JVM and LemonVM outputs through the shared LemonIR path |
 | `ByteCodeGeneratorTest` | 13 | Verify JVM bytecode and stack/local metadata |
 | `CompilerTest` | 72 | End-to-end compiler tests |
 | `DiagnosticTest` | 33 | Verify source diagnostics and CLI behavior |
@@ -385,19 +394,24 @@ class Demo {
 | `ErrorTest` | 48 | Negative parse and semantic tests |
 | `IrToVmTranslatorTest` | 2 | Verify IR-to-VM lowering |
 | `IrVerifierTest` | 8 | Verify LemonIR structural and type checks |
-| `LemonVmCliTest` | 4 | Verify LemonVM CLI behavior |
-| `LemonVmTest` | 25 | Verify LemonVM runtime semantics |
-| `LexerRegressionTest` | 6 | Ensure robust fallback edge cases in Lexer |
+| `LemonVmCliTest` | 9 | Verify LemonVM CLI behavior |
+| `LemonVmTest` | 30 | Verify LemonVM runtime semantics |
+| `LexerRegressionTest` | 9 | Ensure robust fallback edge cases in Lexer |
 | `LexerTest` | 18 | Lexer tests |
-| `LocalDeclarationTest` | 5 | Variable scoping tests |
-| `ParseRecoveryTest` | 4 | Resilient parse failure behavior |
+| `LocalDeclarationTest` | 8 | Variable scoping tests |
+| `ParseRecoveryTest` | 5 | Resilient parse failure behavior |
 | `ParserRobustnessTest` | 5 | Unusual syntax checks |
-| `ParserTest` | 18 | Parser tests |
+| `ParserTest` | 26 | Parser tests |
 | `ReturnStatementTest` | 3 | Semantic return-path analysis |
 | `SemanticTest` | 1 | Semantic visitor smoke test |
 | `SourceSpanPropagationTest` | 3 | Verify token, Source AST, Typed-AST, optimizer, and LemonIR ranges |
-| `TranslatorVisitorTest` | 14 | Legacy direct JVM instruction translation tests |
+| `TranslatorVisitorTest` | 14 | Shared-pipeline compatibility entry point tests |
 | `TypedAstSeparationTest` | 3 | Enforce source/typed tree separation and semantic ErrorType ownership |
+| `BackpatchTranslationTest` | 4 | Chain coverage, constant conditions and trace determinism |
+| `BackpatcherTest` | 10 | Patch ownership, resolution and bypass guards |
+| `CompilerDepthLimitTest` | 5 | Compiler regression tests |
+| `FrontendFlowRegressionTest` | 12 | Definite assignment and numeric boundaries |
+| `VmBytecodeRoundTripTest` | 4 | VM bytecode serialization round trips |
 
 ## Repository Map
 

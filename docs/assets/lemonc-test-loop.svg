@@ -6,7 +6,7 @@
   <text x="40" y="80" font-family="Segoe UI, Arial, sans-serif" font-size="15" fill="#58645d">Every root example runs on the JVM and LemonVM and is checked against the same manifest.</text>
   <g font-family="Segoe UI, Arial, sans-serif" text-anchor="middle">
     <circle cx="150" cy="150" r="46" fill="#ffffff" stroke="#bad7c7" stroke-width="2"/>
-    <text x="150" y="144" font-size="19" font-weight="700" fill="#18201a">86</text>
+    <text x="150" y="144" font-size="19" font-weight="700" fill="#18201a">87</text>
     <text x="150" y="166" font-size="13" fill="#58645d">examples</text>
     <circle cx="350" cy="150" r="46" fill="#ffffff" stroke="#bad7c7" stroke-width="2"/>
     <text x="350" y="144" font-size="19" font-weight="700" fill="#18201a">compile</text>

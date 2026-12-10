@@ -40,7 +40,8 @@ This document describes the current implementation, not the older single-backend
 |---|---|
 | `IrProgram`, `IrFunction`, `IrBlock`, `IrInstruction` | Program, function, basic-block, and instruction model. |
 | `IrType`, `IrValue`, `IrOpcode` | Typed IR vocabulary. |
-| `AstToIrTranslator` | Lowers optimized Typed-AST into LemonIR. |
+| `AstToIrTranslator`, `Backpatcher` | Lower Typed-AST into LemonIR using linked true/false/next/break/continue chains for every jump. |
+| `IrGraphPrinter` | Prints the fully patched control-flow graph as DOT. |
 | `IrVerifier` | Checks IR shape, operand counts, types, control flow, calls, arrays and returns; instruction failures include source spans when available. |
 | `IrPrinter` | Dumps LemonIR for teaching and debugging. |
 | `IrToJvmTranslator` | Lowers LemonIR to JVM instruction IR. |
@@ -101,11 +102,18 @@ LemonIR instruction's span onto every VM instruction it expands to. The CLI repo
 as `runtime error: 行 N, 列 M（指令 X，PC=n）: ...`, flushes the output produced before the
 fault, and exits non-zero. No Java stack trace reaches the user.
 
-## Legacy JVM Translator
+## JVM Compatibility Adapter
 
-`site.ilemon.codegen.TranslatorVisitor` is the older direct AST-to-JVM-instruction translator. It receives semantic information through an explicit `SemanticResult` side table instead of mutating parser nodes. It is still useful as reference material and is still covered by tests, but the CLI main path now goes through Typed-AST and LemonIR.
+`site.ilemon.codegen.TranslatorVisitor` preserves `visit(program)`, `program.accept(visitor)`
+and the `prog` result field. It delegates to the same Typed-AST -> LemonIR -> JVM pipeline;
+there is no separate direct source-AST control-flow implementation. Isolated fragment visits
+are rejected because they lack the complete method and symbol context.
 
-When adding new language features, prefer updating the LemonIR path first. Only update `TranslatorVisitor` when preserving legacy tests or reference behavior requires it.
+Every control-flow jump in `AstToIrTranslator` must pass through `Backpatcher.makelist`,
+`merge` where needed, and `backpatch`. Function completion verifies coverage and resolution
+before the ordinary IR verifier runs. See [BACKPATCHING_CONTROL_FLOW.md](BACKPATCHING_CONTROL_FLOW.md)
+for the rules and runnable demo. `--dump-backpatch` and `--dump-cfg` expose this process;
+`--no-optimize` preserves the input Typed-AST for demonstrations.
 
 ## Test Protection
 
@@ -128,7 +136,7 @@ The main protection layers are:
 | `TypedAstSeparationTest` | Source AST isolation, Typed-AST immutability, resolved-type invariants, and semantic-only error typing. |
 | `SourceSpanPropagationTest` | End-exclusive token ranges and propagation through Source AST, Typed-AST, optimization, and LemonIR. |
 
-The current baseline is 349 passing tests and 86 root examples matched against
+The current baseline is 393 passing tests and 87 root examples matched against
 `examples/example-output-manifest.tsv`. GitHub Actions runs `mvn -B clean test`
 on JDK 8 for pushes and pull requests.
 

@@ -276,7 +276,7 @@ false
 ||
 ```
 
-当前主链路在 `AstToIrTranslator` 中用显式 LemonIR 基本块与分支生成短路控制流；保留的 legacy `TranslatorVisitor` 使用经典 backpatching。两条路径都保持 `&&` 与 `||` 的短路语义。
+当前主链路在 `AstToIrTranslator` 中统一通过真假链、后继链和循环出口链生成控制流，所有跳转均经 `Backpatcher` 建链与回填。`TranslatorVisitor` 已改为共享管线的兼容入口。`--dump-backpatch --dump-cfg --no-optimize` 可展示未优化 Typed-AST 的回填过程和最终控制流图，详见 [拉链回填设计](BACKPATCHING_CONTROL_FLOW.md)。
 
 示例：[examples/BoolTest02.lemon](../examples/BoolTest02.lemon)
 
@@ -644,3 +644,10 @@ end
 6. `NaNCompareTest.lemon`：浮点比较语义。
 7. `OptimizationTest.lemon`：Typed-AST 优化。
 8. `ReliabilityCanary.lemon`：综合端到端回归。
+
+
+### 标准输入 readInt()
+
+内置函数 `readInt()` 每次消费一个有符号十进制 32 位整数。ASCII 空格、制表符、回车、换行和换页均可作为分隔符。可带前导零和正负号。空输入、无效整数和溢出会在调用处产生运行时错误。用户声明的同名函数优先。读取按求值顺序执行，短路跳过的分支不消费输入。
+
+命令行使用标准输入。原生 Studio 在底部「程序输入」页填写文本，按 F5 后固定该次输入；「折叠对照」复用该次输入。回放显示各次读取，源码示例见 `studio-native/InputSort.lemon`。分发使用输入的 JVM 程序时，保留输出目录中的 `site/ilemon/runtime/LemonInput.class`。
