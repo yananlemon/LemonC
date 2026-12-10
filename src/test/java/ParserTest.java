@@ -303,6 +303,29 @@ public class ParserTest {
         }
     }
 
+    @Test
+    public void danglingElseBelongsToTheNearestIf() throws IOException {
+        Ast.Program.Base program = parseSource("DanglingElse",
+                "class DanglingElse { void main(){if(true) if(false) return; else printLine();} }");
+        Ast.Stmt.If outer = (Ast.Stmt.If) firstStatementOfKind(program, 0);
+        assertNull(outer.getElseStmt());
+        Ast.Stmt.If inner = (Ast.Stmt.If) outer.getThenStmt();
+        assertTrue(inner.getElseStmt() instanceof Ast.Stmt.PrintLine);
+    }
+
+    @Test
+    public void arithmeticAssociativityAndParenthesesHaveExactTreeShape() throws IOException {
+        Ast.Program.Base program = parseSource("Associativity",
+                "class Associativity { void main(){int a=20-6-2;int b=24/4/2;int c=(2+3)*4;} }");
+        Ast.Expr.Sub sub = (Ast.Expr.Sub) ((Ast.Stmt.VarDecl) firstStatementOfKind(program, 0)).getInitializer();
+        assertTrue(sub.getLeft() instanceof Ast.Expr.Sub);
+        assertEquals(2, ((Ast.Expr.IntLiteral) sub.getRight()).getValue().intValue());
+        Ast.Expr.Div div = (Ast.Expr.Div) ((Ast.Stmt.VarDecl) firstStatementOfKind(program, 1)).getInitializer();
+        assertTrue(div.getLeft() instanceof Ast.Expr.Div);
+        Ast.Expr.Mul mul = (Ast.Expr.Mul) ((Ast.Stmt.VarDecl) firstStatementOfKind(program, 2)).getInitializer();
+        assertTrue(mul.getLeft() instanceof Ast.Expr.Add);
+    }
+
     // ==================== 辅助方法 ====================
 
     private Ast.Stmt.Base firstStatementOfKind(Ast.Program.Base program, int index) {

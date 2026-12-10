@@ -56,15 +56,29 @@ public class Lexer {
     }
 
     public Lexer(File f) throws IOException {
-        this.className = f.getName().substring(0, f.getName().lastIndexOf("."));
+        this(extractFileClassName(f), readUtf8File(f));
+    }
+
+    public Lexer(String className, String sourceText) {
+        this.className = className == null ? "" : className;
+        String text = sourceText == null ? "" : sourceText;
+        this.source = text.startsWith("\uFEFF") ? text.substring(1) : text;
+    }
+
+    private static String extractFileClassName(File f) {
+        String name = f.getName();
+        int dotIndex = name.lastIndexOf(".");
+        return dotIndex >= 0 ? name.substring(0, dotIndex) : name;
+    }
+
+    private static String readUtf8File(File f) throws IOException {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"))) {
             StringBuilder sb = new StringBuilder();
             int c;
             while ((c = reader.read()) != -1) {
                 sb.append((char) c);
             }
-            String text = sb.toString();
-            this.source = text.startsWith("\uFEFF") ? text.substring(1) : text;
+            return sb.toString();
         }
     }
 
@@ -275,14 +289,14 @@ public class Lexer {
             lexeme.append(advance());
         }
 
-        while (Character.isDigit(peek())) {
+        while (isDecimalDigit(peek())) {
             lexeme.append(advance());
         }
 
         if (peek() == '.') {
             hasDot = true;
             lexeme.append(advance());
-            while (Character.isDigit(peek())) {
+            while (isDecimalDigit(peek())) {
                 lexeme.append(advance());
             }
         }
@@ -293,10 +307,10 @@ public class Lexer {
             if (peek() == '+' || peek() == '-') {
                 lexeme.append(advance());
             }
-            if (!Character.isDigit(peek())) {
+            if (!isDecimalDigit(peek())) {
                 throw lexicalError("invalid exponent in numeric literal", startLine, startColumn);
             }
-            while (Character.isDigit(peek())) {
+            while (isDecimalDigit(peek())) {
                 lexeme.append(advance());
             }
         }
@@ -304,25 +318,47 @@ public class Lexer {
         char suffix = peek();
         if (suffix == 'f' || suffix == 'F') {
             lexeme.append(advance());
-            return token(TokenKind.FloatLiteral, lexeme.toString(), startLine, startColumn);
+            return numericToken(TokenKind.FloatLiteral, lexeme.toString(), startLine, startColumn);
         }
         if (suffix == 'd' || suffix == 'D') {
             lexeme.append(advance());
-            return token(TokenKind.DoubleLiteral, lexeme.toString(), startLine, startColumn);
+            return numericToken(TokenKind.DoubleLiteral, lexeme.toString(), startLine, startColumn);
         }
         if (hasExponent) {
-            return token(TokenKind.DoubleLiteral, lexeme.toString(), startLine, startColumn);
+            return numericToken(TokenKind.DoubleLiteral, lexeme.toString(), startLine, startColumn);
         }
         if (hasDot) {
-            return token(TokenKind.FloatLiteral, lexeme.toString(), startLine, startColumn);
+            return numericToken(TokenKind.FloatLiteral, lexeme.toString(), startLine, startColumn);
         }
 
         String text = lexeme.toString();
+        requireNumberBoundary(startLine, startColumn);
         if (isInvalidOctal(text)) {
             throw lexicalError("invalid octal integer literal '" + text + "'", startLine, startColumn);
         }
         validateIntegerRange(text, startLine, startColumn);
         return token(TokenKind.Num, text, startLine, startColumn);
+    }
+
+    private boolean isDecimalDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    private void requireNumberBoundary(int startLine, int startColumn) {
+        if (isIdentifierPart(peek()) || (peek() == '.' && isDecimalDigit(peek(1)))) {
+            throw lexicalError("invalid numeric literal continuation", startLine, startColumn);
+        }
+    }
+
+    private Token numericToken(TokenKind kind, String text, int startLine, int startColumn) {
+        requireNumberBoundary(startLine, startColumn);
+        try {
+            if (kind == TokenKind.FloatLiteral) Float.parseFloat(text);
+            else Double.parseDouble(text);
+        } catch (NumberFormatException e) {
+            throw lexicalError("invalid numeric literal '" + text + "'", startLine, startColumn);
+        }
+        return token(kind, text, startLine, startColumn);
     }
 
     private Token scanHexadecimalInteger(int startLine, int startColumn) {
@@ -480,7 +516,7 @@ public class Lexer {
         if (first == '"') {
             return scanStringLiteral(startLine, startColumn);
         }
-        if (Character.isDigit(first) || (first == '.' && Character.isDigit(peek(1)))) {
+        if (isDecimalDigit(first) || (first == '.' && isDecimalDigit(peek(1)))) {
             return scanNumberLiteral(startLine, startColumn);
         }
         return scanOperatorOrDelimiter(startLine, startColumn);

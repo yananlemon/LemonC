@@ -45,6 +45,8 @@ public final class SemanticVisitor {
     private Set<TypedAst.Symbol> unassigned;
     private TypedAst.Type currentReturnType;
     private int loopDepth;
+    private boolean reachable;
+    private final Deque<LoopFlow> loops = new ArrayDeque<LoopFlow>();
     private int analysisDepth;
     private SemanticResult result;
 
@@ -107,6 +109,8 @@ public final class SemanticVisitor {
         unassigned = null;
         currentReturnType = null;
         loopDepth = 0;
+        reachable = false;
+        loops.clear();
         analysisDepth = 0;
         result = null;
     }
@@ -177,6 +181,8 @@ public final class SemanticVisitor {
         unassigned = new HashSet<TypedAst.Symbol>();
         currentReturnType = typeOf(source.getRetType());
         loopDepth = 0;
+        reachable = true;
+        loops.clear();
 
         // 形参与方法体最外层的局部变量同处一个作用域：void f(int x) { int x; } 是重复声明。
         enterScope();
@@ -192,7 +198,7 @@ public final class SemanticVisitor {
         }
 
         if (!"main".equals(source.getId()) && currentReturnType != TypedAst.Type.VOID
-                && !statementsMustReturn(statements)) {
+                && reachable) {
             error(source.getLineNum(), "非 void 方法 '" + source.getId() + "' 不是所有路径都有 return");
         }
 
@@ -304,46 +310,39 @@ public final class SemanticVisitor {
             Ast.Stmt.If node = (Ast.Stmt.If) source;
             TypedAst.Expr condition = analyzeExpression(node.getCondition());
             requireBooleanCondition(condition, "if");
+            boolean incoming = reachable;
             Set<TypedAst.Symbol> before = copyUnassigned();
-            unassigned = new HashSet<TypedAst.Symbol>(before);
+            reachable = incoming && !isBooleanLiteral(condition, false);
             TypedAst.Stmt thenStatement = analyzeStatement(node.getThenStmt());
-            Set<TypedAst.Symbol> thenUnassigned = copyUnassigned();
-            TypedAst.Stmt elseStatement = null;
-            if (node.getElseStmt() != null) {
-                unassigned = new HashSet<TypedAst.Symbol>(before);
-                elseStatement = analyzeStatement(node.getElseStmt());
-                thenUnassigned.addAll(unassigned);
-                unassigned = thenUnassigned;
-            } else {
-                unassigned = before;
-            }
-            typed = new TypedAst.If(
-                    condition, thenStatement, elseStatement, node.getSourceSpan());
+            List<Set<TypedAst.Symbol>> exits = new ArrayList<Set<TypedAst.Symbol>>();
+            if (reachable) exits.add(copyUnassigned());
+            unassigned = new HashSet<TypedAst.Symbol>(before);
+            reachable = incoming && !isBooleanLiteral(condition, true);
+            TypedAst.Stmt elseStatement = node.getElseStmt() == null
+                    ? null : analyzeStatement(node.getElseStmt());
+            if (reachable) exits.add(copyUnassigned());
+            mergePaths(exits);
+            typed = new TypedAst.If(condition, thenStatement, elseStatement, node.getSourceSpan());
         } else if (source instanceof Ast.Stmt.While) {
             Ast.Stmt.While node = (Ast.Stmt.While) source;
             TypedAst.Expr condition = analyzeExpression(node.getCondition());
             requireBooleanCondition(condition, "while");
-            Set<TypedAst.Symbol> before = copyUnassigned();
-            loopDepth++;
-            unassigned = new HashSet<TypedAst.Symbol>(before);
+            LoopFlow flow = enterLoop(condition);
             TypedAst.Stmt body = analyzeStatement(node.getBody());
-            loopDepth--;
-            unassigned = before;
+            leaveLoop(flow);
             typed = new TypedAst.While(condition, body, node.getSourceSpan());
         } else if (source instanceof Ast.Stmt.For) {
             Ast.Stmt.For node = (Ast.Stmt.For) source;
             TypedAst.Stmt initializer = node.getInit() == null ? null : analyzeStatement(node.getInit());
             TypedAst.Expr condition = analyzeExpression(node.getCondition());
             requireBooleanCondition(condition, "for");
-            Set<TypedAst.Symbol> before = copyUnassigned();
-            loopDepth++;
-            unassigned = new HashSet<TypedAst.Symbol>(before);
+            LoopFlow flow = enterLoop(condition);
             TypedAst.Stmt body = analyzeStatement(node.getBody());
+            if (reachable) flow.continues.add(copyUnassigned());
+            mergePaths(flow.continues);
             TypedAst.Stmt update = node.getUpdate() == null ? null : analyzeStatement(node.getUpdate());
-            loopDepth--;
-            unassigned = before;
-            typed = new TypedAst.For(
-                    initializer, condition, update, body, node.getSourceSpan());
+            leaveLoop(flow);
+            typed = new TypedAst.For(initializer, condition, update, body, node.getSourceSpan());
         } else if (source instanceof Ast.Stmt.Return) {
             Ast.Stmt.Return node = (Ast.Stmt.Return) source;
             TypedAst.Expr expression = node.getExpr() == null ? null : analyzeExpression(node.getExpr());
@@ -356,6 +355,7 @@ public final class SemanticVisitor {
                 error(node.getLineNum(), String.format("返回值类型不匹配：期望 %s，实际 %s",
                         currentReturnType, expression.getType()));
             }
+            reachable = false;
             typed = new TypedAst.Return(expression, node.getSourceSpan());
         } else if (source instanceof Ast.Stmt.Printf) {
             typed = analyzePrintf((Ast.Stmt.Printf) source);
@@ -365,11 +365,15 @@ public final class SemanticVisitor {
             if (loopDepth == 0) {
                 error(source.getLineNum(), "break语句必须包含在循环体中。");
             }
+            if (reachable && !loops.isEmpty()) loops.peek().exits.add(copyUnassigned());
+            reachable = false;
             typed = new TypedAst.Break(source.getSourceSpan());
         } else if (source instanceof Ast.Stmt.Continue) {
             if (loopDepth == 0) {
                 error(source.getLineNum(), "continue语句必须包含在循环体中。");
             }
+            if (reachable && !loops.isEmpty()) loops.peek().continues.add(copyUnassigned());
+            reachable = false;
             typed = new TypedAst.Continue(source.getSourceSpan());
         } else if (source instanceof Ast.Stmt.Call) {
             Ast.Stmt.Call node = (Ast.Stmt.Call) source;
@@ -485,7 +489,7 @@ public final class SemanticVisitor {
             TypedAst.Symbol symbol = resolveVisible(
                     node.getId(), node.getSourceSpan(), "变量");
             TypedAst.Type type = symbol.getType();
-            if (!type.isError() && unassigned.contains(symbol)) {
+            if (reachable && !type.isError() && unassigned.contains(symbol)) {
                 error(node.getLineNum(), String.format("变量 '%s' 在使用前未赋值", node.getId()));
                 type = TypedAst.Type.ERROR;
             }
@@ -600,7 +604,15 @@ public final class SemanticVisitor {
 
     private TypedAst.Expr analyzeBooleanBinary(Ast.Expr.BinaryExpr source) {
         TypedAst.Expr left = analyzeExpression(source.getLeft());
-        TypedAst.Expr right = analyzeExpression(source.getRight());
+        boolean incoming = reachable;
+        boolean skipsRight = isBooleanLiteral(left, source instanceof Ast.Expr.Or);
+        reachable = incoming && !skipsRight;
+        TypedAst.Expr right;
+        try {
+            right = analyzeExpression(source.getRight());
+        } finally {
+            reachable = incoming;
+        }
         if (hasError(left, right)) {
             return new TypedAst.ErrorExpr(source.getSourceSpan());
         }
@@ -839,43 +851,36 @@ public final class SemanticVisitor {
         return "<=";
     }
 
-    private boolean statementsMustReturn(List<TypedAst.Stmt> statements) {
-        return flowOfStatements(statements).mustReturn;
+    private boolean isBooleanLiteral(TypedAst.Expr condition, boolean value) {
+        return condition instanceof TypedAst.BoolLiteral
+                && ((TypedAst.BoolLiteral) condition).getValue() == value;
     }
 
-    private FlowResult flowOfStatements(List<TypedAst.Stmt> statements) {
-        boolean canCompleteNormally = true;
-        for (TypedAst.Stmt statement : statements) {
-            if (!canCompleteNormally) {
-                break;
-            }
-            FlowResult flow = flowOfStatement(statement);
-            canCompleteNormally = flow.canCompleteNormally;
-            if (flow.mustReturn) {
-                return new FlowResult(false, true);
-            }
-        }
-        return new FlowResult(canCompleteNormally, false);
+    private LoopFlow enterLoop(TypedAst.Expr condition) {
+        LoopFlow flow = new LoopFlow();
+        if (reachable && !isBooleanLiteral(condition, true)) flow.exits.add(copyUnassigned());
+        reachable = reachable && !isBooleanLiteral(condition, false);
+        loops.push(flow);
+        loopDepth++;
+        return flow;
     }
 
-    private FlowResult flowOfStatement(TypedAst.Stmt statement) {
-        if (statement instanceof TypedAst.Return) {
-            return new FlowResult(false, true);
-        }
-        if (statement instanceof TypedAst.Block) {
-            return flowOfStatements(((TypedAst.Block) statement).getStatements());
-        }
-        if (statement instanceof TypedAst.If) {
-            TypedAst.If ifStatement = (TypedAst.If) statement;
-            if (ifStatement.getElseStatement() == null) {
-                return new FlowResult(true, false);
-            }
-            FlowResult thenFlow = flowOfStatement(ifStatement.getThenStatement());
-            FlowResult elseFlow = flowOfStatement(ifStatement.getElseStatement());
-            return new FlowResult(thenFlow.canCompleteNormally || elseFlow.canCompleteNormally,
-                    thenFlow.mustReturn && elseFlow.mustReturn);
-        }
-        return new FlowResult(true, false);
+    private void leaveLoop(LoopFlow flow) {
+        loops.pop();
+        loopDepth--;
+        mergePaths(flow.exits);
+    }
+
+    /** Only normally arriving edges participate in a definite-assignment join. */
+    private void mergePaths(List<Set<TypedAst.Symbol>> paths) {
+        reachable = !paths.isEmpty();
+        unassigned = new HashSet<TypedAst.Symbol>();
+        for (Set<TypedAst.Symbol> path : paths) unassigned.addAll(path);
+    }
+
+    private static final class LoopFlow {
+        final List<Set<TypedAst.Symbol>> exits = new ArrayList<Set<TypedAst.Symbol>>();
+        final List<Set<TypedAst.Symbol>> continues = new ArrayList<Set<TypedAst.Symbol>>();
     }
 
     private ArrayList<Character> printfPlaceholders(String format, int lineNumber) {
@@ -919,13 +924,4 @@ public final class SemanticVisitor {
         }
     }
 
-    private static final class FlowResult {
-        final boolean canCompleteNormally;
-        final boolean mustReturn;
-
-        FlowResult(boolean canCompleteNormally, boolean mustReturn) {
-            this.canCompleteNormally = canCompleteNormally;
-            this.mustReturn = mustReturn;
-        }
-    }
 }

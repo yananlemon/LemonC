@@ -612,6 +612,18 @@ public class ByteCodeGenerator implements Visitor {
 
     @Override
     public void visit(Ast.Stmt.Ldc s) {
+        // Jasmin does not encode Infinity/NaN tokens as floating constants.
+        if (s.i instanceof Float || s.i instanceof Double) {
+            double value = ((Number) s.i).doubleValue();
+            if (Double.isNaN(value) || Double.isInfinite(value)) {
+                String owner = s.i instanceof Double ? "Double" : "Float";
+                String field = Double.isNaN(value) ? "NaN"
+                        : value > 0 ? "POSITIVE_INFINITY" : "NEGATIVE_INFINITY";
+                this.iwriteln("getstatic java/lang/" + owner + "/" + field
+                        + (s.i instanceof Double ? " D" : " F"));
+                return;
+            }
+        }
         // double类型需要使用ldc2_w指令
         if (s.i instanceof java.lang.Double) {
             // 添加d后缀明确指定double类型

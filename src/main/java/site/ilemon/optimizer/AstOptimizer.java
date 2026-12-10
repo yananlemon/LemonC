@@ -222,9 +222,9 @@ public final class AstOptimizer {
             if (integerOperation && isZero(right) && canDiscardEvaluation(left)) {
                 return number(resultType, 0, sourceSpan);
             }
-            if (isOne(left) && right.getType() == resultType) return right;
-            if (isOne(right) && left.getType() == resultType) return left;
-        } else if ("/".equals(operator) && isOne(right) && left.getType() == resultType) {
+            if (isOne(left, resultType) && right.getType() == resultType) return right;
+            if (isOne(right, resultType) && left.getType() == resultType) return left;
+        } else if ("/".equals(operator) && isOne(right, resultType) && left.getType() == resultType) {
             return left;
         }
         return null;
@@ -340,14 +340,12 @@ public final class AstOptimizer {
     /**
      * 取字面量在 double 上下文中的值。
      *
-     * <p>小数字面量的类型是 float，但它携带的是一个十进制常量。用在 double 位置时必须按
-     * 十进制原文以 double 精度取值，而不是先舍入成 float 再展宽——这一点必须与
-     * {@code AstToIrTranslator.numericLiteralForTarget} 保持一致，否则折叠出来的常量
-     * 会和没被折叠时算出的结果不同。</p>
+     * <p>源码无后缀小数保留上下文定型规则；显式 float 和折叠后的常量按已确定的
+     * float 值展宽。共享 TypedAst 的转换入口，避免优化器与 IR 翻译重新解释常量。</p>
      */
     private double doubleValueOf(TypedAst.Expr expression) {
         if (expression instanceof TypedAst.FloatLiteral) {
-            return Double.parseDouble(((TypedAst.FloatLiteral) expression).getRawValue());
+            return ((TypedAst.FloatLiteral) expression).getDoubleValue();
         }
         return numericValue(expression).doubleValue();
     }
@@ -412,8 +410,8 @@ public final class AstOptimizer {
         return isNumberLiteral(expression) && numericValue(expression).doubleValue() == 0.0d;
     }
 
-    private boolean isOne(TypedAst.Expr expression) {
-        return isNumberLiteral(expression) && numericValue(expression).doubleValue() == 1.0d;
+    private boolean isOne(TypedAst.Expr expression, TypedAst.Type type) {
+        return isNumberLiteral(expression) && valueAs(expression, type) == 1.0d;
     }
 
     private boolean isNumberLiteral(TypedAst.Expr expression) {

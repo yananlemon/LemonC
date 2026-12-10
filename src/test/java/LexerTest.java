@@ -148,8 +148,7 @@ public class LexerTest {
                 break;
             }
         }
-        // 逻辑运算符可能不在所有文件中
-        // assertTrue("应能识别逻辑运算符", hasLogical);
+        assertTrue("应能识别逻辑运算符", hasLogical);
     }
 
     // ==================== 界符测试 ====================

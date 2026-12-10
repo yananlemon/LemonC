@@ -218,7 +218,7 @@ public class ErrorTest {
 
     @Test(expected = SemanticException.class)
     public void testWhileReturnDoesNotGuaranteeNonVoidMethod() throws IOException {
-        compileSource("class Test { void main() {} int f() { while (true) { return 1; } } }");
+        compileSource("class Test { void main() {} int f(bool condition) { while (condition) { return 1; } } }");
     }
 
     @Test(expected = SemanticException.class)

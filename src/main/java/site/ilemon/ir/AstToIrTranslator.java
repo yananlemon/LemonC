@@ -527,9 +527,8 @@ public final class AstToIrTranslator {
     /**
      * 按目标类型直接构造数值字面量；无法这样处理时返回 null。
      *
-     * <p>小数字面量默认是 float 类型，但它携带的是一个十进制常量。用在 double 位置时
-     * 按十进制原文以 double 精度materialize，而不是先舍入成 float 再加宽——否则
-     * {@code double a = 3.14159265358979;} 会静默损失 8 位有效数字。</p>
+     * <p>仅源码无后缀小数按目标类型解释十进制原文；显式 float 和优化器产生的
+     * float 常量必须按已经确定的 float 值展宽。规则由 TypedAst 集中管理。</p>
      */
     private IrValue numericLiteralForTarget(TypedAst.Expr expression, IrType targetType) {
         if (expression instanceof TypedAst.IntLiteral) {
@@ -543,7 +542,7 @@ public final class AstToIrTranslator {
             TypedAst.FloatLiteral literal = (TypedAst.FloatLiteral) expression;
             if (targetType == IrType.FLOAT) return IrValue.constFloat(literal.getValue());
             if (targetType == IrType.DOUBLE) return IrValue.constDouble(
-                    Double.parseDouble(literal.getRawValue()));
+                    literal.getDoubleValue());
         }
         if (expression instanceof TypedAst.DoubleLiteral && targetType == IrType.DOUBLE) {
             return IrValue.constDouble(((TypedAst.DoubleLiteral) expression).getValue());

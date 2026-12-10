@@ -796,6 +796,7 @@ public final class TypedAst {
     public static final class FloatLiteral extends Expr {
         private final float value;
         private final String rawValue;
+        private final boolean contextualDecimal;
         public FloatLiteral(float value, String rawValue, int lineNumber) {
             this(value, rawValue, SourceSpan.line(lineNumber));
         }
@@ -803,6 +804,12 @@ public final class TypedAst {
             super(Type.FLOAT, sourceSpan);
             this.value = value;
             this.rawValue = rawValue == null ? String.valueOf(value) : rawValue;
+            this.contextualDecimal = rawValue != null
+                    && !rawValue.endsWith("f") && !rawValue.endsWith("F");
+        }
+        /** Source decimals may be contextual; computed constants already have float precision. */
+        public double getDoubleValue() {
+            return contextualDecimal ? Double.parseDouble(rawValue) : (double) value;
         }
         public float getValue() { return value; }
         public String getRawValue() { return rawValue; }
