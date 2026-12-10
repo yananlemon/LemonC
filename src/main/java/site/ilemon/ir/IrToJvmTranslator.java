@@ -137,6 +137,12 @@ public class IrToJvmTranslator {
                 emit(new Ast.Stmt.Ldc(0));
                 emit(new Ast.Stmt.Ificmpeq(labelFor(instruction.getLabelTarget())));
                 break;
+            case READ_INT:
+                emit(new Ast.Stmt.Ldc(instruction.getSourceSpan().getStartLine()));
+                emit(new Ast.Stmt.Ldc(instruction.getSourceSpan().getStartColumn()));
+                emit(new Ast.Stmt.Invokestatic("$lemonReadInt", java.util.Arrays.<Ast.Type.T>asList(new Ast.Type.Int(), new Ast.Type.Int()), new Ast.Type.Int()));
+                storeVReg(instruction.getResult());
+                break;
             case CALL:
                 translateCall(instruction);
                 break;

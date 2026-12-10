@@ -388,6 +388,11 @@ public final class IrVerifier {
                 requireType(instruction.getOperands().get(0), IrType.BOOL, instruction);
                 requireLabel(instruction);
                 break;
+            case READ_INT:
+                requireResult(instruction);
+                requireOperandCount(instruction, 0);
+                requireType(instruction.getResult(), IrType.INT, instruction);
+                break;
             case CALL:
                 verifyCall(instruction);
                 break;

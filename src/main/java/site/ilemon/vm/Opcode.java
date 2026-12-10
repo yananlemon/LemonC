@@ -85,7 +85,8 @@ public enum Opcode {
     // ---- 数值转换 (3) ----
     I2F(28, "I2f", 2),
     I2D(29, "I2d", 2),
-    F2D(30, "F2d", 2);
+    F2D(30, "F2d", 2),
+    READ_INT(31, "ReadInt", 1);
 
     /** 操作码编号 */
     private final int code;

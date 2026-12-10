@@ -692,6 +692,7 @@ public final class SemanticVisitor {
             arguments.add(analyzeExpression(sourceArgument));
         }
         TypedAst.MethodSymbol method = methods.get(name);
+        if (method == null && "readInt".equals(name)) method = TypedAst.MethodSymbol.READ_INT;
         if (method == null) {
             error(lineNumber, "未定义的方法: " + name);
             method = new TypedAst.MethodSymbol(name, TypedAst.Type.ERROR,

@@ -29,6 +29,16 @@ import static org.junit.Assert.assertTrue;
 public class VmBytecodeRoundTripTest {
 
     @Test
+    public void reloadedReadIntConsumesOneSignedDecimalPerInstruction() throws Exception {
+        Script compiled = compileToVmScript(new File("studio-native/InputSort.lemon"));
+        String code = VmBytecodeWriter.write(compiled, "InputSort");
+        assertTrue(code.contains("ReadInt"));
+        Script script = VmBytecodeParser.parse(code);
+        java.io.InputStream input = new java.io.ByteArrayInputStream("2 +008 -3".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("-3 8", new LemonVm(script, input).run().trim());
+    }
+
+    @Test
     public void everyExampleSurvivesAnLbcRoundTrip() throws Exception {
         TreeSet<String> examples = listRootExamples();
         assertTrue("应能找到示例程序", examples.size() > 0);
@@ -91,7 +101,11 @@ public class VmBytecodeRoundTripTest {
     }
 
     private Script compileToVmScript(String name) throws Exception {
-        Lexer lexer = new Lexer(new File("examples/" + name + ".lemon"));
+        return compileToVmScript(new File("examples/" + name + ".lemon"));
+    }
+
+    private Script compileToVmScript(File source) throws Exception {
+        Lexer lexer = new Lexer(source);
         Parser parser = new Parser(lexer);
         Ast.Program.Base program = parser.parse();
 

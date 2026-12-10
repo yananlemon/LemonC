@@ -35,7 +35,13 @@ public class LemonVm {
     /** 指令执行上限；{@code <= 0} 表示不限制。 */
     private long instructionLimit = DEFAULT_INSTRUCTION_LIMIT;
 
-    public LemonVm(Script script) {
+    private final site.ilemon.runtime.LemonInput input;
+    public String lastRead() { return input.lastRead(); }
+
+    public LemonVm(Script script) { this(script, System.in); }
+
+    public LemonVm(Script script, java.io.InputStream stdin) {
+        input = new site.ilemon.runtime.LemonInput(stdin);
         this.script = script;
         this.output = new StringBuilder();
         this.debugMode = false;
@@ -82,6 +88,30 @@ public class LemonVm {
     }
 
     /**
+     * 初始化虚拟机状态以供单步调试执行（{@link #step()}）。
+     */
+    public void initForStepping() {
+        reset();
+    }
+
+    /**
+     * 单步执行一条指令。
+     *
+     * @return 如果执行后脚本仍在运行则返回 {@code true}，若已终止则返回 {@code false}
+     */
+    public boolean step() {
+        if (!script.isRunning()) {
+            return false;
+        }
+        stepSingleInstruction();
+        return script.isRunning();
+    }
+
+    public Script getScript() {
+        return script;
+    }
+
+    /**
      * 重置脚本状态，准备执行。
      * 参考 XVM 的 XS_ResetScript()。
      */
@@ -122,37 +152,41 @@ public class LemonVm {
      */
     private void executeLoop() {
         while (script.isRunning()) {
-            int pcBefore = script.getPc();
-            Instruction instr = script.getCurrentInstr();
+            stepSingleInstruction();
+        }
+    }
 
-            instructionCount++;
-            if (instructionLimit > 0 && instructionCount > instructionLimit) {
-                VmException limitExceeded = new VmException(String.format(
-                        "超出指令执行上限 %d 条。常见原因是循环没有终止条件；"
-                        + "如果程序本身就需要执行更多指令，"
-                        + "用 --vm-instruction-limit 提高上限（0 表示不限制）",
-                        instructionLimit));
-                // 标上停在哪里——这通常直接指向那个跑飞的循环。
-                limitExceeded.locate(describeLocation(pcBefore, instr));
-                throw limitExceeded;
-            }
+    private void stepSingleInstruction() {
+        int pcBefore = script.getPc();
+        Instruction instr = script.getCurrentInstr();
 
-            if (debugMode) {
-                printDebugStep(pcBefore, instr);
-            }
+        instructionCount++;
+        if (instructionLimit > 0 && instructionCount > instructionLimit) {
+            VmException limitExceeded = new VmException(String.format(
+                    "超出指令执行上限 %d 条。常见原因是循环没有终止条件；"
+                    + "如果程序本身就需要执行更多指令，"
+                    + "用 --vm-instruction-limit 提高上限（0 表示不限制）",
+                    instructionLimit));
+            // 标上停在哪里——这通常直接指向那个跑飞的循环。
+            limitExceeded.locate(describeLocation(pcBefore, instr));
+            throw limitExceeded;
+        }
 
-            try {
-                dispatch(instr);
-            } catch (VmException e) {
-                e.locate(describeLocation(pcBefore, instr));
-                throw e;
-            }
+        if (debugMode) {
+            printDebugStep(pcBefore, instr);
+        }
 
-            // 如果指令没有修改 PC（不是跳转/调用/返回），则自动递增
-            // 参考 XVM: if (iCurrInstr == g_Scripts[...].InstrStream.iCurrInstr) ++...iCurrInstr;
-            if (pcBefore == script.getPc()) {
-                script.incPc();
-            }
+        try {
+            dispatch(instr);
+        } catch (VmException e) {
+            e.locate(describeLocation(pcBefore, instr));
+            throw e;
+        }
+
+        // 如果指令没有修改 PC（不是跳转/调用/返回），则自动递增
+        // 参考 XVM: if (iCurrInstr == g_Scripts[...].InstrStream.iCurrInstr) ++...iCurrInstr;
+        if (pcBefore == script.getPc()) {
+            script.incPc();
         }
     }
 
@@ -215,6 +249,12 @@ public class LemonVm {
 
             // ---- I/O 与控制 ----
             case PRINT:    executePrint(instr);   break;
+            case READ_INT:
+                try {
+                    resolveDestAndSet(instr.getOperand(0), Value.ofInt(input.readInt(
+                            instr.getSourceSpan().getStartLine(), instr.getSourceSpan().getStartColumn())));
+                } catch (IllegalArgumentException ex) { throw new VmException(ex.getMessage()); }
+                break;
             case PRINT_NL: executePrintNL();      break;
             case EXIT:     script.setRunning(false); break;
 

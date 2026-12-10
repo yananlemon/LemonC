@@ -437,6 +437,11 @@ public final class AstToIrTranslator {
 
     private IrValue emitCall(TypedAst.MethodSymbol method, List<TypedAst.Expr> arguments,
                              boolean needsResult) {
+        if (method == TypedAst.MethodSymbol.READ_INT) {
+            IrValue dest = newVReg(IrType.INT);
+            emit(instruction(IrOpcode.READ_INT, IrType.INT, dest));
+            return dest;
+        }
         IrType returnType = toIrType(method.getReturnType());
         IrInstruction call = new IrInstruction(IrOpcode.CALL);
         call.setType(returnType);

@@ -244,6 +244,12 @@ public class IrToVmTranslator {
                 break;
             }
 
+            case READ_INT: {
+                Instruction read = new Instruction(Opcode.READ_INT);
+                read.getOperands().add(mapVReg(instr.getResult().getId()));
+                instrStream.add(read);
+                break;
+            }
             case CALL: {
                 for (IrValue arg : instr.getOperands()) {
                     Instruction push = new Instruction(Opcode.PUSH);

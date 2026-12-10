@@ -204,6 +204,7 @@ public final class TypedAst {
     }
 
     public static final class MethodSymbol {
+        public static final MethodSymbol READ_INT = new MethodSymbol("readInt", Type.INT, java.util.Collections.<Type>emptyList(), SourceSpan.UNKNOWN);
         private final String name;
         private final Type returnType;
         private final List<Type> parameterTypes;

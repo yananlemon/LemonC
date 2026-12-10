@@ -11,6 +11,27 @@ public class ByteCodeGenerator implements Visitor {
     public static final String DEFAULT_OUTPUT_DIR = "target/lemonc";
 
     private String currClassId;
+    private boolean usesInput;
+
+    private void emitInputRuntime() {
+        String runtime = "site/ilemon/runtime/LemonInput";
+        java.nio.file.Path target = outputDir.toPath().resolve(runtime + ".class");
+        try (java.io.InputStream bytes = site.ilemon.runtime.LemonInput.class.getResourceAsStream("LemonInput.class")) {
+            java.nio.file.Files.createDirectories(target.getParent());
+            java.nio.file.Path staged = java.nio.file.Files.createTempFile(target.getParent(), "input-", ".tmp");
+            try {
+                java.nio.file.Files.copy(bytes, staged, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                java.nio.file.Files.move(staged, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } finally { java.nio.file.Files.deleteIfExists(staged); }
+        } catch (IOException ex) { throw new CompilerException("Cannot install Lemon input runtime: " + ex.getMessage()); }
+        writeln(".field private static $input L" + runtime + ";");
+        writeln(".method private static $lemonReadInt(II)I");
+        writeln(".limit stack 3"); writeln(".limit locals 2");
+        iwriteln("getstatic " + currClassId + "/$input L" + runtime + ";");
+        iwriteln("iload 0"); iwriteln("iload 1");
+        iwriteln("invokevirtual " + runtime + "/readInt(II)I");
+        iwriteln("ireturn"); writeln(".end method");
+    }
 
     private java.io.BufferedWriter writer;
 
@@ -90,6 +111,11 @@ public class ByteCodeGenerator implements Visitor {
 
             this.writeln(".class public " + mainClassSingle.id);
             this.writeln(".super java/lang/Object");
+            usesInput = false;
+            for (Ast.Method.MethodSingle method : mainClassSingle.methods)
+                for (Ast.Stmt.T stmt : method.stms)
+                    if (stmt instanceof Ast.Stmt.Invokestatic && "$lemonReadInt".equals(((Ast.Stmt.Invokestatic)stmt).name)) usesInput = true;
+            if (usesInput) emitInputRuntime();
             for( int i = 0; i < mainClassSingle.methods.size(); i++ ){
                 this.visit(mainClassSingle.methods.get(i));
             }
@@ -401,8 +427,14 @@ public class ByteCodeGenerator implements Visitor {
         
         if (methodSingle.id.equals("main")) {
             this.writeln(".method public static main([Ljava/lang/String;)V");
-            this.writeln(".limit stack " + stackLimit);
+            this.writeln(".limit stack " + (usesInput ? Math.max(stackLimit, 3) : stackLimit));
             this.writeln(".limit locals " + localsLimit);
+            if (usesInput) {
+                iwriteln("new site/ilemon/runtime/LemonInput"); iwriteln("dup");
+                iwriteln("getstatic java/lang/System/in Ljava/io/InputStream;");
+                iwriteln("invokespecial site/ilemon/runtime/LemonInput/<init>(Ljava/io/InputStream;)V");
+                iwriteln("putstatic " + currClassId + "/$input Lsite/ilemon/runtime/LemonInput;");
+            }
             for (int i = 0; i < methodSingle.stms.size(); i++) {
                 this.visit(methodSingle.stms.get(i));
             }

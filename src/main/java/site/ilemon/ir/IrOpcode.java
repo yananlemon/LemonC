@@ -46,6 +46,7 @@ public enum IrOpcode {
     ARR_LEN,    // v_dest = ARR_LEN arr
 
     // ---- I/O ----
+    READ_INT,
     PRINT,      // PRINT v_src
     PRINT_NL,   // PRINT_NL
     EXIT        // EXIT
