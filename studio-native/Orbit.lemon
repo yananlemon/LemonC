@@ -1,0 +1,20 @@
+class Orbit {
+    int fib(int n) {
+        if (n < 3) {
+            return 1;
+        } else {
+            return fib(n - 1) + fib(n - 2);
+        }
+    }
+
+    void main() {
+        int count;
+        int values[4];
+        int i;
+        count = (2 + 3) * 4;
+        for (i = 0; i < 4; i++) {
+            values[i] = fib(i + 1);
+        }
+        printf("count=%d, fib=%d\n", count, values[3]);
+    }
+}

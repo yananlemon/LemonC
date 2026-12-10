@@ -1,0 +1,31 @@
+class InputSort {
+    void main() {
+        int values[100];
+        int count;
+        int i;
+        int j;
+        int temp;
+        count = readInt();
+        if (count < 0 || count > values.length) {
+            printf("Expected a count from 0 to 100.");
+            return;
+        }
+        for (i = 0; i < count; i++) {
+            values[i] = readInt();
+        }
+        for (i = 1; i < count; i++) {
+            temp = values[i];
+            j = i;
+            while (j > 0 && values[j - 1] > temp) {
+                values[j] = values[j - 1];
+                j--;
+            }
+            values[j] = temp;
+        }
+        for (i = 0; i < count; i++) {
+            if (i > 0) { printf(" "); }
+            printf("%d", values[i]);
+        }
+        printLine();
+    }
+}

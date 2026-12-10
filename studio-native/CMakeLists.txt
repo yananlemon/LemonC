@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.21)
+project(LemonStudio LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets OpenGLWidgets)
+add_executable(LemonStudio WIN32 main.cpp)
+target_link_libraries(LemonStudio PRIVATE Qt6::Widgets Qt6::OpenGLWidgets)
+target_precompile_headers(LemonStudio PRIVATE <QtWidgets> <QOpenGLWidget>)
