@@ -5,8 +5,8 @@ import site.ilemon.ast.Ast;
 /**
  * Legacy visitor for traversing the syntax-only source AST.
  *
- * <p>The historical name is retained for compatibility with the direct JVM
- * translator. Semantic analysis itself transforms source nodes into a
+ * <p>The historical name is retained for compatibility with the JVM translation
+ * compatibility adapter. Semantic analysis itself transforms source nodes into a
  * separate Typed-AST and does not implement this interface.</p>
  */
 public interface ISemanticVisitor {

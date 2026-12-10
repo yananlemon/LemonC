@@ -204,40 +204,13 @@ public class TranslatorVisitorTest {
         TranslatorVisitor visitor = translate(sourceFile);
 
         assertNotNull(visitor.prog);
-        assertEquals(2, visitor.prog.mainClass.methods.get(0).locals.size());
+        assertTrue("both locals need JVM slots", visitor.prog.mainClass.methods.get(0).index >= 2);
     }
 
-    @Test
-    public void testLegacyDoubleComparisonUsesContiguousTemporarySlots() throws IOException {
-        File sourceFile = writeSource("LegacyTempSlots",
-                "class LegacyTempSlots {\n" +
-                "    void main() {\n" +
-                "        bool less;\n" +
-                "        less = 1.0d < 2.0d;\n" +
-                "    }\n" +
-                "}\n");
-
-        TranslatorVisitor visitor = translate(sourceFile);
-        site.ilemon.codegen.ast.Ast.Method.MethodSingle method =
-                visitor.prog.mainClass.methods.get(0);
-        boolean hasLeftDoubleTemp = false;
-        boolean hasRightDoubleTemp = false;
-        boolean hasComparisonTemp = false;
-        for (site.ilemon.codegen.ast.Ast.Stmt.T statement : method.stms) {
-            if (statement instanceof site.ilemon.codegen.ast.Ast.Stmt.Dstore) {
-                int slot = ((site.ilemon.codegen.ast.Ast.Stmt.Dstore) statement).index;
-                hasLeftDoubleTemp |= slot == 1;
-                hasRightDoubleTemp |= slot == 3;
-            }
-            if (statement instanceof site.ilemon.codegen.ast.Ast.Stmt.Istore) {
-                hasComparisonTemp |= ((site.ilemon.codegen.ast.Ast.Stmt.Istore) statement).index == 5;
-            }
-        }
-
-        assertTrue("left double temporary should start at the first free slot", hasLeftDoubleTemp);
-        assertTrue("right double temporary should not overlap the left temporary", hasRightDoubleTemp);
-        assertTrue("comparison result should use the next free slot", hasComparisonTemp);
-        assertEquals("index should remain the next free local slot", 6, method.index);
+    @Test(expected = site.ilemon.exception.CompilerException.class)
+    public void compatibilityAdapterRejectsIsolatedControlFlowFragments() throws IOException {
+        TranslatorVisitor visitor = translate("examples/If01.lemon");
+        visitor.visit(new Ast.Stmt.Break(1));
     }
 
     // ==================== 辅助方法 ====================

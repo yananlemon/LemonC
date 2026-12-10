@@ -364,6 +364,104 @@ public class BackendEquivalenceTest {
         }
     }
 
+    @Test
+    public void optimizationPreservesComputedFloatPrecisionAndNonFiniteConstants() throws Exception {
+        File source = writeSource("NumericBoundaryIntegration",
+                "class NumericBoundaryIntegration { void main() { "
+                + "double a = -0.1; double b = 0.1 + 0.2; double c = 0.1f; "
+                + "double x = 2.0d; double y = x * 1.00000001; "
+                + "float inf = 3.4e38f * 2.0f; float nan = (3.4e38f * 2.0f) - (3.4e38f * 2.0f); "
+                + "double di = 1e308 * 2.0d; "
+                + "printf(\"%f %f %f %f %f %f %f\", a,b,c,y,inf,nan,di); } }");
+        TypedAst.Program typed = new SemanticVisitor().analyze(new Parser(new Lexer(source)).parse()).getProgram();
+        String expected = "-0.10000000149011612 0.30000001192092896 0.10000000149011612 "
+                + "2.00000002 Infinity NaN Infinity";
+        for (boolean optimize : new boolean[]{false, true}) {
+            IrProgram ir = new AstToIrTranslator().translate(optimize ? new AstOptimizer().optimize(typed) : typed);
+            assertEquals(expected, normalize(runVm(ir)));
+            assertEquals(expected, normalize(runJvm(ir)));
+        }
+    }
+
+    @Test
+    public void abruptCompletionAndConstantLoopExitsMatchAcrossBackends() throws Exception {
+        File source = writeSource("FlowIntegration",
+                "class FlowIntegration { "
+                + "int choose(bool b) { int x; if(b){return 1;}else{x=2;} return x; } "
+                + "int forever(){while(true){return 3;}} "
+                + "void main(){int x; while(true){x=4;break;} int y; for(;;){y=5;break;} "
+                + "int z; if(true){z=6;} printf(\"%d %d %d %d %d\",choose(false),forever(),x,y,z); } }");
+        TypedAst.Program typed = new SemanticVisitor().analyze(new Parser(new Lexer(source)).parse()).getProgram();
+        for (boolean optimize : new boolean[]{false, true}) {
+            IrProgram ir = new AstToIrTranslator().translate(optimize ? new AstOptimizer().optimize(typed) : typed);
+            assertEquals("2 3 4 5 6", normalize(runVm(ir)));
+            assertEquals("2 3 4 5 6", normalize(runJvm(ir)));
+        }
+    }
+
+    @Test
+    public void shortCircuitSkipsUninitializedReadsAndKeepsCallOrder() throws Exception {
+        File source = writeSource("ShortCircuitFlowIntegration",
+                "class ShortCircuitFlowIntegration { bool side(){printf(\"side\");return true;} "
+                + "void main(){bool x;bool a=false && x;bool b=true || x; "
+                + "bool c=side() && false;bool d=side() || true; "
+                + "if(a){printf(\"bad\");}if(b){printf(\"ok\");}} }");
+        TypedAst.Program typed = new SemanticVisitor().analyze(new Parser(new Lexer(source)).parse()).getProgram();
+        for (boolean optimize : new boolean[]{false, true}) {
+            IrProgram ir = new AstToIrTranslator().translate(optimize ? new AstOptimizer().optimize(typed) : typed);
+            assertEquals("sidesideok", normalize(runVm(ir)));
+            assertEquals("sidesideok", normalize(runJvm(ir)));
+        }
+    }
+
+    @Test
+    public void backpatchDemoPreservesNestedLoopTargetsAndSideEffects() throws Exception {
+        TypedAst.Program typed = new SemanticVisitor().analyze(new Parser(
+                new Lexer(new File("examples/BackpatchDemo.lemon"))).parse()).getProgram();
+        for (boolean optimize : new boolean[]{false, true}) {
+            IrProgram ir = new AstToIrTranslator(true).translate(
+                    optimize ? new AstOptimizer().optimize(typed) : typed);
+            site.ilemon.ir.IrVerifier.verify(ir);
+            assertEquals("1 3 total=12\n", normalize(runVm(ir)));
+            assertEquals("1 3 total=12\n", normalize(runJvm(ir)));
+        }
+    }
+
+    @Test
+    public void booleanChainsMatchCompleteTruthTableAcrossValueContexts() throws Exception {
+        File source = writeSource("PatchTruthTable", "class PatchTruthTable { "
+                + "bool choose(bool a,bool b,bool c){return !(a&&b)||(c&&(a||b));}"
+                + "bool identity(bool x){return x;} void main(){bool values[1];"
+                + "int i;for(i=0;i<8;i++){bool a=i<4;bool b=i%4<2;bool c=i%2==0;"
+                + "values[0]=choose(a,b,c);bool result=identity(values[0])==true;"
+                + "if(result){printf(\"1\");}else{printf(\"0\");}}}}");
+        TypedAst.Program typed = new SemanticVisitor().analyze(new Parser(new Lexer(source)).parse()).getProgram();
+        StringBuilder expected = new StringBuilder();
+        for (int i = 0; i < 8; i++) {
+            boolean a = i < 4, b = i % 4 < 2, c = i % 2 == 0;
+            expected.append(!(a && b) || (c && (a || b)) ? '1' : '0');
+        }
+        for (boolean optimize : new boolean[]{false, true}) {
+            IrProgram ir = new AstToIrTranslator().translate(optimize ? new AstOptimizer().optimize(typed) : typed);
+            site.ilemon.ir.IrVerifier.verify(ir);
+            assertEquals(expected.toString(), normalize(runVm(ir)));
+            assertEquals(expected.toString(), normalize(runJvm(ir)));
+        }
+    }
+
+    @Test
+    public void compatibilityAdapterExecutesSharedBackpatchPipelineOnJvm() throws Exception {
+        File source = writeSource("CompatibilityBackpatch", "class CompatibilityBackpatch {"
+                + "bool less(double a,double b){return a<b;}void main(){"
+                + "int i=0;while(i<3){i++;if(i==2){continue;}"
+                + "if(less(1.0d,2.0d)){int value=i;printf(\"%d\",value);}else{printf(\"bad\");}}}}");
+        Ast.Program.Base ast = new Parser(new Lexer(source)).parse();
+        site.ilemon.semantic.SemanticResult semantic = new SemanticVisitor().analyze(ast);
+        site.ilemon.codegen.TranslatorVisitor adapter = new site.ilemon.codegen.TranslatorVisitor(semantic);
+        ast.accept(adapter);
+        assertEquals("13", normalize(runJvm(adapter.prog)));
+    }
+
     private IrProgram compileToLemonIr(String name) throws Exception {
         return compileToLemonIr(new File("examples/" + name + ".lemon"));
     }
@@ -400,6 +498,10 @@ public class BackendEquivalenceTest {
     private String runJvm(IrProgram irProgram) throws Exception {
         site.ilemon.codegen.ast.Ast.Program.ProgramSingle jvmProgram =
                 new IrToJvmTranslator(irProgram).translate();
+        return runJvm(jvmProgram);
+    }
+
+    private String runJvm(site.ilemon.codegen.ast.Ast.Program.ProgramSingle jvmProgram) throws Exception {
         ByteCodeGenerator generator = new ByteCodeGenerator();
         generator.visit(jvmProgram);
         assembleWithJasmin(generator.getOutputDir(), generator.getOutputFile());

@@ -103,8 +103,9 @@ public class LemonC {
                 out.print(AstPrinter.print(typedProgram));
             }
 
-            TypedAst.Program optimizedProgram = new AstOptimizer().optimize(typedProgram);
-            IrProgram irProgram = buildLemonIr(optimizedProgram);
+            TypedAst.Program optimizedProgram = options.noOptimize
+                    ? typedProgram : new AstOptimizer().optimize(typedProgram);
+            IrProgram irProgram = buildLemonIr(optimizedProgram, options, out);
             if (options.target == Target.VM) {
                 return runVmBackend(irProgram, options, out, err);
             }
@@ -135,10 +136,19 @@ public class LemonC {
         }
     }
 
-    private static IrProgram buildLemonIr(TypedAst.Program optimizedProgram) {
-        AstToIrTranslator astToIr = new AstToIrTranslator();
+    private static IrProgram buildLemonIr(TypedAst.Program optimizedProgram,
+                                          CompilerOptions options, PrintStream out) {
+        AstToIrTranslator astToIr = new AstToIrTranslator(options.dumpBackpatch);
         IrProgram irProgram = astToIr.translate(optimizedProgram);
         IrVerifier.verify(irProgram);
+        if (options.dumpBackpatch) {
+            out.println("== Backpatch (" + (options.noOptimize ? "unoptimized" : "optimized") + " Typed-AST) ==");
+            for (String event : astToIr.getBackpatchTrace()) out.println(event);
+        }
+        if (options.dumpCfg) {
+            out.println("== Control Flow Graph (DOT) ==");
+            out.print(site.ilemon.ir.IrGraphPrinter.print(irProgram));
+        }
         return irProgram;
     }
 
@@ -285,6 +295,7 @@ public class LemonC {
     private static void usage(PrintStream err) {
         err.println("usage: java -jar LemonC.jar <source.lemon> [--pipeline] [--target jvm|vm] [--run-vm]");
         err.println("       [--dump-tokens] [--dump-ast] [--dump-ir] [--dump-vm-bytecode] [--verbose]");
+        err.println("       [--dump-backpatch] [--dump-cfg] [--no-optimize]");
         err.println("       [--vm-instruction-limit N] [--vm-stack-size N] [--emit-lbc]");
         err.println();
         err.println("  --vm-instruction-limit N  LemonVM 指令执行上限，0 表示不限制（默认 "
@@ -302,6 +313,9 @@ public class LemonC {
     private static final class CompilerOptions {
         private final String sourcePath;
         private Target target = Target.JVM;
+        private boolean dumpBackpatch;
+        private boolean dumpCfg;
+        private boolean noOptimize;
         private boolean dumpTokens;
         private boolean dumpAst;
         private boolean dumpIr;
@@ -323,7 +337,13 @@ public class LemonC {
             }
             CompilerOptions options = new CompilerOptions(args[0]);
             for (int i = 1; i < args.length; i++) {
-                if ("--dump-tokens".equals(args[i])) {
+                if ("--dump-backpatch".equals(args[i])) {
+                    options.dumpBackpatch = true;
+                } else if ("--dump-cfg".equals(args[i])) {
+                    options.dumpCfg = true;
+                } else if ("--no-optimize".equals(args[i])) {
+                    options.noOptimize = true;
+                } else if ("--dump-tokens".equals(args[i])) {
                     options.dumpTokens = true;
                 } else if ("--dump-ast".equals(args[i])) {
                     options.dumpAst = true;
@@ -336,6 +356,8 @@ public class LemonC {
                     options.target = Target.VM;
                 } else if ("--pipeline".equals(args[i])) {
                     options.pipeline = true;
+                    options.dumpBackpatch = true;
+                    options.dumpCfg = true;
                     options.target = Target.VM;
                     options.dumpTokens = true;
                     options.dumpAst = true;

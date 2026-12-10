@@ -4,6 +4,10 @@ import site.ilemon.exception.CompilerException;
 import site.ilemon.source.SourceSpan;
 import site.ilemon.typedast.TypedAst;
 
+import site.ilemon.ir.Backpatcher.PatchList;
+
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,10 +24,35 @@ public final class AstToIrTranslator {
 
     private final Map<TypedAst.Symbol, IrValue> variables =
             new HashMap<TypedAst.Symbol, IrValue>();
-    private final Stack<String> breakStack = new Stack<String>();
-    private final Stack<String> continueStack = new Stack<String>();
+    private final Stack<LoopChains> loops = new Stack<LoopChains>();
+    private final boolean traceEnabled;
+    private final List<String> backpatchTrace = new ArrayList<String>();
+    private Backpatcher patches;
+
+    public AstToIrTranslator() { this(false); }
+
+    public AstToIrTranslator(boolean traceEnabled) { this.traceEnabled = traceEnabled; }
+
+    public List<String> getBackpatchTrace() {
+        return Collections.unmodifiableList(new ArrayList<String>(backpatchTrace));
+    }
+
+    private final class LoopChains {
+        private PatchList breaks = patches.empty();
+        private PatchList continues = patches.empty();
+    }
+
+    private static final class ConditionChains {
+        private final PatchList truelist;
+        private final PatchList falselist;
+        private ConditionChains(PatchList truelist, PatchList falselist) {
+            this.truelist = truelist;
+            this.falselist = falselist;
+        }
+    }
 
     public IrProgram translate(TypedAst.Program source) {
+        backpatchTrace.clear();
         program = new IrProgram();
         program.setClassName(source.getClassName());
         nextLabelId = 0;
@@ -49,8 +78,9 @@ public final class AstToIrTranslator {
         currentBlock = null;
         nextVRegId = 0;
         variables.clear();
-        breakStack.clear();
-        continueStack.clear();
+        loops.clear();
+        patches = new Backpatcher(traceEnabled
+                ? event -> backpatchTrace.add(source.getName() + ": " + event) : null);
 
         for (TypedAst.Declaration formal : source.getFormals()) {
             IrValue parameter = newVReg(toIrType(formal.getType()));
@@ -62,33 +92,56 @@ public final class AstToIrTranslator {
         }
 
         startBlock(source.getName() + "_entry");
-        translateStatements(source.getStatements());
-        if (hasOpenBlock()) {
+        PatchList nextlist = translateStatements(source.getStatements());
+        if (!nextlist.isEmpty()) {
             if (function.getReturnType() != IrType.VOID) {
                 throw new CompilerException("Non-void function can reach its end without returning: "
                         + function.getName());
             }
+            startPatchedBlock(nextlist, "method_end");
             emit(new IrInstruction(IrOpcode.RET));
         }
+        patches.verifyComplete(function);
         currentFunction = null;
         currentBlock = null;
         currentSourceSpan = SourceSpan.UNKNOWN;
     }
 
-    private void translateStatements(List<TypedAst.Stmt> statements) {
+    /** Each statement synthesizes its normal-exit nextlist; abrupt exits use separate chains. */
+    private PatchList translateStatements(List<TypedAst.Stmt> statements) {
+        PatchList nextlist = null;
         for (TypedAst.Stmt statement : statements) {
-            if (!hasOpenBlock()) {
-                break;
+            if (nextlist != null) {
+                if (nextlist.isEmpty()) return nextlist;
+                startPatchedBlock(nextlist, "sequence");
             }
-            translateStatement(statement);
+            nextlist = translateStatement(statement);
         }
+        return nextlist == null ? fallthrough() : nextlist;
     }
 
-    private void translateStatement(TypedAst.Stmt statement) {
+    private PatchList translateStatement(TypedAst.Stmt statement) {
         SourceSpan enclosingSpan = currentSourceSpan;
         currentSourceSpan = statement.getSourceSpan();
         try {
+            if (statement instanceof TypedAst.Block) {
+                return translateStatements(((TypedAst.Block) statement).getStatements());
+            }
+            if (statement instanceof TypedAst.If) return translateIf((TypedAst.If) statement);
+            if (statement instanceof TypedAst.While) return translateWhile((TypedAst.While) statement);
+            if (statement instanceof TypedAst.For) return translateFor((TypedAst.For) statement);
+            if (statement instanceof TypedAst.Break || statement instanceof TypedAst.Continue) {
+                if (loops.isEmpty()) throw new CompilerException("Loop exit outside a loop");
+                LoopChains loop = loops.peek();
+                if (statement instanceof TypedAst.Break) {
+                    loop.breaks = patches.merge(loop.breaks, pendingJump());
+                } else {
+                    loop.continues = patches.merge(loop.continues, pendingJump());
+                }
+                return patches.empty();
+            }
             translateStatementInternal(statement);
+            return fallthrough();
         } finally {
             currentSourceSpan = enclosingSpan;
         }
@@ -112,8 +165,6 @@ public final class AstToIrTranslator {
             if (node.getInitializer() != null) {
                 emitAssignment(node.getDeclaration().getSymbol(), node.getInitializer());
             }
-        } else if (statement instanceof TypedAst.Block) {
-            translateStatements(((TypedAst.Block) statement).getStatements());
         } else if (statement instanceof TypedAst.Printf) {
             translatePrintf((TypedAst.Printf) statement);
         } else if (statement instanceof TypedAst.PrintLine) {
@@ -126,22 +177,6 @@ public final class AstToIrTranslator {
                         currentFunction.getReturnType()));
             }
             emit(ret);
-        } else if (statement instanceof TypedAst.If) {
-            translateIf((TypedAst.If) statement);
-        } else if (statement instanceof TypedAst.While) {
-            translateWhile((TypedAst.While) statement);
-        } else if (statement instanceof TypedAst.For) {
-            translateFor((TypedAst.For) statement);
-        } else if (statement instanceof TypedAst.Break) {
-            if (breakStack.isEmpty()) {
-                throw new CompilerException("Typed-AST contains break outside a loop");
-            }
-            emitJump(breakStack.peek());
-        } else if (statement instanceof TypedAst.Continue) {
-            if (continueStack.isEmpty()) {
-                throw new CompilerException("Typed-AST contains continue outside a loop");
-            }
-            emitJump(continueStack.peek());
         } else if (statement instanceof TypedAst.CallStmt) {
             TypedAst.CallStmt node = (TypedAst.CallStmt) statement;
             emitCall(node.getMethod(), node.getArguments(), false);
@@ -193,88 +228,122 @@ public final class AstToIrTranslator {
         emitPrintString(literal.toString());
     }
 
-    private void translateIf(TypedAst.If source) {
-        IrValue condition = translateExpression(source.getCondition());
-        String trueLabel = newLabel("if_true");
-        String falseLabel = newLabel("if_false");
-        String endLabel = newLabel("if_end");
-
-        emitBranch(IrOpcode.BR_TRUE, condition, trueLabel);
-        emitJump(source.getElseStatement() == null ? endLabel : falseLabel);
-
-        startBlock(trueLabel);
-        translateStatement(source.getThenStatement());
-        boolean thenFallsThrough = hasOpenBlock();
-        if (thenFallsThrough) emitJump(endLabel);
-
-        if (source.getElseStatement() == null) {
-            startBlock(endLabel);
-            return;
+    private PatchList translateIf(TypedAst.If source) {
+        ConditionChains condition = translateCondition(source.getCondition());
+        PatchList thenNext = patches.empty();
+        if (!condition.truelist.isEmpty()) {
+            startPatchedBlock(condition.truelist, "if_true");
+            thenNext = translateStatement(source.getThenStatement());
         }
-        startBlock(falseLabel);
-        translateStatement(source.getElseStatement());
-        boolean elseFallsThrough = hasOpenBlock();
-        if (elseFallsThrough) emitJump(endLabel);
-        if (thenFallsThrough || elseFallsThrough) {
-            startBlock(endLabel);
-        } else {
-            currentBlock = null;
+        PatchList elseNext = condition.falselist;
+        if (source.getElseStatement() != null && !condition.falselist.isEmpty()) {
+            startPatchedBlock(condition.falselist, "if_false");
+            elseNext = translateStatement(source.getElseStatement());
+        }
+        return patches.merge(thenNext, elseNext);
+    }
+
+    private PatchList translateWhile(TypedAst.While source) {
+        String conditionLabel = startPatchedBlock(pendingJump(), "while_cond");
+        ConditionChains condition = translateCondition(source.getCondition());
+        LoopChains loop = new LoopChains();
+        if (!condition.truelist.isEmpty()) {
+            startPatchedBlock(condition.truelist, "while_body");
+            loops.push(loop);
+            PatchList bodyNext;
+            try { bodyNext = translateStatement(source.getBody()); }
+            finally { loops.pop(); }
+            patches.backpatch(patches.merge(bodyNext, loop.continues), conditionLabel);
+        }
+        return patches.merge(condition.falselist, loop.breaks);
+    }
+
+    private PatchList translateFor(TypedAst.For source) {
+        PatchList entry = source.getInitializer() == null
+                ? pendingJump() : translateStatement(source.getInitializer());
+        if (entry.isEmpty()) return entry;
+        String conditionLabel = startPatchedBlock(entry, "for_cond");
+        ConditionChains condition = translateCondition(source.getCondition());
+        LoopChains loop = new LoopChains();
+        if (!condition.truelist.isEmpty()) {
+            startPatchedBlock(condition.truelist, "for_body");
+            loops.push(loop);
+            PatchList bodyNext;
+            try { bodyNext = translateStatement(source.getBody()); }
+            finally { loops.pop(); }
+            PatchList updateEntry = patches.merge(bodyNext, loop.continues);
+            if (!updateEntry.isEmpty()) {
+                startPatchedBlock(updateEntry, "for_update");
+                PatchList updateNext = source.getUpdate() == null
+                        ? pendingJump() : translateStatement(source.getUpdate());
+                patches.backpatch(updateNext, conditionLabel);
+            }
+        }
+        return patches.merge(condition.falselist, loop.breaks);
+    }
+
+    private ConditionChains translateCondition(TypedAst.Expr expression) {
+        SourceSpan enclosingSpan = currentSourceSpan;
+        currentSourceSpan = expression.getSourceSpan();
+        try {
+            if (expression instanceof TypedAst.BoolLiteral) {
+                PatchList jump = pendingJump();
+                return ((TypedAst.BoolLiteral) expression).getValue()
+                        ? new ConditionChains(jump, patches.empty())
+                        : new ConditionChains(patches.empty(), jump);
+            }
+            if (expression instanceof TypedAst.Not) {
+                ConditionChains operand = translateCondition(((TypedAst.Not) expression).getExpression());
+                return new ConditionChains(operand.falselist, operand.truelist);
+            }
+            if (expression instanceof TypedAst.And || expression instanceof TypedAst.Or) {
+                TypedAst.BinaryExpr binary = (TypedAst.BinaryExpr) expression;
+                boolean and = expression instanceof TypedAst.And;
+                ConditionChains left = translateCondition(binary.getLeft());
+                PatchList rightEntry = and ? left.truelist : left.falselist;
+                // An empty chain means RHS is unreachable, including its uninitialized reads.
+                if (rightEntry.isEmpty()) return left;
+                startPatchedBlock(rightEntry, and ? "and_right" : "or_right");
+                ConditionChains right = translateCondition(binary.getRight());
+                return and
+                        ? new ConditionChains(right.truelist, patches.merge(left.falselist, right.falselist))
+                        : new ConditionChains(patches.merge(left.truelist, right.truelist), right.falselist);
+            }
+            IrValue value = translateExpressionInternal(expression);
+            IrInstruction branch = new IrInstruction(IrOpcode.BR_TRUE);
+            branch.addOperand(value);
+            PatchList truelist = emitPending(branch);
+            return new ConditionChains(truelist, pendingJump());
+        } finally {
+            currentSourceSpan = enclosingSpan;
         }
     }
 
-    private void translateWhile(TypedAst.While source) {
-        String conditionLabel = newLabel("while_cond");
-        String bodyLabel = newLabel("while_body");
-        String endLabel = newLabel("while_end");
-        emitJump(conditionLabel);
-
-        startBlock(conditionLabel);
-        IrValue condition = translateExpression(source.getCondition());
-        emitBranch(IrOpcode.BR_TRUE, condition, bodyLabel);
-        emitJump(endLabel);
-
-        startBlock(bodyLabel);
-        breakStack.push(endLabel);
-        continueStack.push(conditionLabel);
-        translateStatement(source.getBody());
-        continueStack.pop();
-        breakStack.pop();
-        if (hasOpenBlock()) emitJump(conditionLabel);
-        startBlock(endLabel);
-    }
-
-    private void translateFor(TypedAst.For source) {
-        if (source.getInitializer() != null) translateStatement(source.getInitializer());
-        String conditionLabel = newLabel("for_cond");
-        String bodyLabel = newLabel("for_body");
-        String updateLabel = newLabel("for_update");
-        String endLabel = newLabel("for_end");
-        emitJump(conditionLabel);
-
-        startBlock(conditionLabel);
-        IrValue condition = translateExpression(source.getCondition());
-        emitBranch(IrOpcode.BR_TRUE, condition, bodyLabel);
-        emitJump(endLabel);
-
-        startBlock(bodyLabel);
-        breakStack.push(endLabel);
-        continueStack.push(updateLabel);
-        translateStatement(source.getBody());
-        continueStack.pop();
-        breakStack.pop();
-        if (hasOpenBlock()) emitJump(updateLabel);
-
-        startBlock(updateLabel);
-        if (source.getUpdate() != null) translateStatement(source.getUpdate());
-        if (hasOpenBlock()) emitJump(conditionLabel);
-        startBlock(endLabel);
+    /** Value contexts materialize the result of the same true/false chains used by conditions. */
+    private IrValue materializeBoolean(TypedAst.Expr expression) {
+        ConditionChains condition = translateCondition(expression);
+        IrValue result = newVReg(IrType.BOOL);
+        PatchList nextlist = patches.empty();
+        if (!condition.truelist.isEmpty()) {
+            startPatchedBlock(condition.truelist, "bool_true");
+            emit(instruction(IrOpcode.MOV, IrType.BOOL, result, IrValue.constBool(true)));
+            nextlist = pendingJump();
+        }
+        if (!condition.falselist.isEmpty()) {
+            startPatchedBlock(condition.falselist, "bool_false");
+            emit(instruction(IrOpcode.MOV, IrType.BOOL, result, IrValue.constBool(false)));
+            nextlist = patches.merge(nextlist, pendingJump());
+        }
+        startPatchedBlock(nextlist, "bool_end");
+        return result;
     }
 
     private IrValue translateExpression(TypedAst.Expr expression) {
         SourceSpan enclosingSpan = currentSourceSpan;
         currentSourceSpan = expression.getSourceSpan();
         try {
-            return translateExpressionInternal(expression);
+            return expression.getType().getKind() == TypedAst.Type.Kind.BOOL
+                    ? materializeBoolean(expression) : translateExpressionInternal(expression);
         } finally {
             currentSourceSpan = enclosingSpan;
         }
@@ -289,9 +358,6 @@ public final class AstToIrTranslator {
         }
         if (expression instanceof TypedAst.DoubleLiteral) {
             return IrValue.constDouble(((TypedAst.DoubleLiteral) expression).getValue());
-        }
-        if (expression instanceof TypedAst.BoolLiteral) {
-            return IrValue.constBool(((TypedAst.BoolLiteral) expression).getValue());
         }
         if (expression instanceof TypedAst.StringLiteral) {
             return IrValue.constString(((TypedAst.StringLiteral) expression).getValue());
@@ -317,12 +383,6 @@ public final class AstToIrTranslator {
             emit(instruction(IrOpcode.ARR_LEN, IrType.INT, result, array));
             return result;
         }
-        if (expression instanceof TypedAst.Not) {
-            IrValue operand = translateExpression(((TypedAst.Not) expression).getExpression());
-            IrValue result = newVReg(IrType.BOOL);
-            emit(instruction(IrOpcode.NOT, IrType.BOOL, result, operand));
-            return result;
-        }
         if (expression instanceof TypedAst.UnaryMinus) {
             // 必须用 NEG，不能降为 0 - x：IEEE-754 下 0.0 - 0.0 是 +0.0，而 -(0.0) 是 -0.0。
             IrValue operand = translateExpression(((TypedAst.UnaryMinus) expression).getExpression());
@@ -330,12 +390,6 @@ public final class AstToIrTranslator {
             IrValue result = newVReg(type);
             emit(instruction(IrOpcode.NEG, type, result, operand));
             return result;
-        }
-        if (expression instanceof TypedAst.And) {
-            return translateShortCircuit((TypedAst.BinaryExpr) expression, false);
-        }
-        if (expression instanceof TypedAst.Or) {
-            return translateShortCircuit((TypedAst.BinaryExpr) expression, true);
         }
         if (expression instanceof TypedAst.BinaryExpr) {
             TypedAst.BinaryExpr binary = (TypedAst.BinaryExpr) expression;
@@ -378,29 +432,6 @@ public final class AstToIrTranslator {
         }
         IrValue result = newVReg(IrType.BOOL);
         emit(instruction(opcode, IrType.BOOL, result, left, right));
-        return result;
-    }
-
-    private IrValue translateShortCircuit(TypedAst.BinaryExpr source, boolean shortCircuitValue) {
-        String rightLabel = newLabel(shortCircuitValue ? "or_right" : "and_right");
-        String shortLabel = newLabel(shortCircuitValue ? "or_true" : "and_false");
-        String endLabel = newLabel(shortCircuitValue ? "or_end" : "and_end");
-        IrValue result = newVReg(IrType.BOOL);
-
-        IrValue left = translateExpression(source.getLeft());
-        emitBranch(shortCircuitValue ? IrOpcode.BR_TRUE : IrOpcode.BR_FALSE, left, shortLabel);
-        emitJump(rightLabel);
-
-        startBlock(rightLabel);
-        emit(instruction(IrOpcode.MOV, IrType.BOOL, result,
-                translateExpression(source.getRight())));
-        emitJump(endLabel);
-
-        startBlock(shortLabel);
-        emit(instruction(IrOpcode.MOV, IrType.BOOL, result,
-                IrValue.constBool(shortCircuitValue)));
-        emitJump(endLabel);
-        startBlock(endLabel);
         return result;
     }
 
@@ -456,17 +487,26 @@ public final class AstToIrTranslator {
         currentBlock.addInstruction(instruction);
     }
 
-    private void emitJump(String target) {
-        IrInstruction jump = new IrInstruction(IrOpcode.JMP);
-        jump.setLabelTarget(target);
-        emit(jump);
+    private PatchList fallthrough() {
+        return hasOpenBlock() ? pendingJump() : patches.empty();
     }
 
-    private void emitBranch(IrOpcode opcode, IrValue condition, String target) {
-        IrInstruction branch = new IrInstruction(opcode);
-        branch.addOperand(condition);
-        branch.setLabelTarget(target);
-        emit(branch);
+    private PatchList pendingJump() {
+        return emitPending(new IrInstruction(IrOpcode.JMP));
+    }
+
+    private PatchList emitPending(IrInstruction jump) {
+        emit(jump);
+        return patches.makelist(jump, currentBlock.getLabel() + "#"
+                + (currentBlock.getInstructions().size() - 1) + " @" + currentSourceSpan);
+    }
+
+    private String startPatchedBlock(PatchList incoming, String prefix) {
+        if (incoming.isEmpty()) throw new IllegalStateException("Cannot start an unreachable block");
+        String label = newLabel(prefix);
+        startBlock(label);
+        patches.backpatch(incoming, label);
+        return label;
     }
 
     private String newLabel(String prefix) {

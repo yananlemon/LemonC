@@ -10,6 +10,24 @@ import static org.junit.Assert.assertTrue;
 public class LemonVmCliTest {
 
     @Test
+    public void cliShowsUnoptimizedBackpatchTraceAndGraph() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int code = LemonC.run(new String[]{"examples/BackpatchDemo.lemon", "--run-vm",
+                "--no-optimize", "--dump-backpatch", "--dump-ir", "--dump-cfg"},
+                new PrintStream(out, true, "UTF-8"), new PrintStream(err, true, "UTF-8"));
+        String output = normalize(out.toString("UTF-8"));
+        assertEquals(err.toString("UTF-8"), 0, code);
+        assertTrue(output.contains("== Backpatch (unoptimized Typed-AST) =="));
+        assertTrue(output.contains("makelist "));
+        assertTrue(output.contains("merge "));
+        assertTrue(output.contains("backpatch "));
+        assertTrue(output.contains("== LemonIR =="));
+        assertTrue(output.contains("digraph LemonIR"));
+        assertTrue(output.endsWith("1 3 total=12\n"));
+    }
+
+    @Test
     public void cliRunsVmBackend() throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
