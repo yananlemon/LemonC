@@ -36,6 +36,28 @@ class Studio:public QWidget{
     QCheckBox *opt=new QCheckBox("常量折叠");
     QTableWidget *list=new QTableWidget;
     QPlainTextEdit *jvm,*lbc,*asmView,*memory;
+    QTableWidget *slotsView=new QTableWidget, *heapView=new QTableWidget, *framesView=new QTableWidget;
+    QCheckBox *showTemps=new QCheckBox("显示临时变量");
+    QLabel *registers=new QLabel;
+    static void setupTable(QTableWidget *table, QStringList headers){
+        table->setColumnCount(headers.size());
+        table->setHorizontalHeaderLabels(headers);
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->verticalHeader()->hide();
+        table->setAlternatingRowColors(true);
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        table->horizontalHeader()->setStretchLastSection(true);
+    }
+    static void addRow(QTableWidget *table, QStringList fields, bool changed=false){
+        int row=table->rowCount();
+        table->insertRow(row);
+        for(int col=0;col<fields.size();++col){
+            auto cell=new QTableWidgetItem(fields[col]);
+            cell->setToolTip(fields[col]);
+            if(changed)cell->setBackground(QColor("#ffe8a1"));
+            table->setItem(row,col,cell);
+        }
+    }
     QSlider *timeline=new QSlider(Qt::Horizontal);
     QLabel *status,*detail,*counter,*filename;
     QPushButton *compile,*play,*up;
@@ -207,6 +229,51 @@ class Studio:public QWidget{
         if(f.open(QIODevice::WriteOnly)&&f.write(bytes)==bytes.size()&&f.flush())return true;
         message("无法保存本次程序输入",true);return false;
     }
+    bool promptDisplayed=false;
+    int liveRequests=0;
+    void handleInputRequest(){
+        while(engine.canReadLine()){
+            auto parts=engine.readLine().trimmed().split(' ');
+            if(parts.size()==2 && parts[0]=="OUTPUT"){
+                logs[2]+=QString::fromUtf8(QByteArray::fromBase64(parts[1]));
+                outputs->setCurrentIndex(2);
+                showLog();
+                continue;
+            }
+            if(parts.size()!=3 || parts[0]!="READ_INT")continue;
+            int line=parts[1].toInt();
+            edit->locate(line);
+            QInputDialog dialog(this);
+            dialog.setWindowTitle("LemonVM 等待输入");
+            dialog.setLabelText(QString("第 %1 行 · 第 %2 次 readInt()，请输入整数").arg(line).arg(parts[2].toInt()));
+            if(!logs[2].isEmpty()){
+                dialog.setLabelText(logs[2].right(240).toHtmlEscaped().replace("\n","<br>")+
+                                    "<br><br>"+dialog.labelText());
+            }
+            dialog.setInputMode(QInputDialog::TextInput);
+            auto field=dialog.findChild<QLineEdit*>();
+            if(field)field->setValidator(new QIntValidator(INT_MIN,INT_MAX,field));
+            if(smoke && QCoreApplication::arguments().contains("--test-finish")){
+                promptDisplayed=logs[2]=="Enter count: " && outputs->currentIndex()==2 &&
+                                dialog.labelText().contains("Enter count: ");
+                QTimer::singleShot(0,&dialog,[&dialog]{dialog.setTextValue("7");dialog.accept();});
+            }
+            if(smoke && QCoreApplication::arguments().contains("--test-live")){
+                QStringList answers{"-7","8","+002"};
+                auto value=answers.value(liveRequests++);
+                QTimer::singleShot(0,&dialog,[&dialog,value]{dialog.setTextValue(value);dialog.accept();});
+            }
+            if(dialog.exec()!=QDialog::Accepted){engine.closeWriteChannel();continue;}
+            bool valid=false;
+            int value=dialog.textValue().toInt(&valid);
+            while(!valid){
+                if(dialog.exec()!=QDialog::Accepted)break;
+                value=dialog.textValue().toInt(&valid);
+            }
+            if(!valid){engine.closeWriteChannel();continue;}
+            engine.write(QByteArray::number(value)+'\n');
+        }
+    }
     void run(){
         if(engine.state()!=QProcess::NotRunning)return;
         invalidate();result=Obj{};compiled=edit->toPlainText();runInput=inputBox->toPlainText();compiledOpt=opt->isChecked();
@@ -218,7 +285,7 @@ class Studio:public QWidget{
         f.close();QFile::remove(temp.filePath("trace.json"));
         compile->setEnabled(false);message("正在分析源码并记录 LemonVM 执行过程…");
         engine.setWorkingDirectory(temp.path());
-        engine.setStandardOutputFile(QProcess::nullDevice());engine.setStandardErrorFile(temp.filePath("errors.txt"));engine.setStandardInputFile(QProcess::nullDevice());engine.start(dir()+"/runtime/bin/java.exe",{"-Xmx512m","-Djava.io.tmpdir="+temp.path(),"-cp",dir()+"/engine.jar;"+dir()+"/jasmin.jar","Bridge",compiledOpt?"true":"false"});
+        engine.setStandardErrorFile(temp.filePath("errors.txt"));engine.start(dir()+"/runtime/bin/java.exe",{"-Xmx512m","-Djava.io.tmpdir="+temp.path(),"-cp",dir()+"/engine.jar;"+dir()+"/jasmin.jar","Bridge",compiledOpt?"true":"false","interactive"});
     }
     void complete(int code){
         compile->setEnabled(true);
@@ -228,6 +295,7 @@ class Studio:public QWidget{
             QFile err(temp.filePath("errors.txt"));if(err.open(QIODevice::ReadOnly))message("编译进程失败   "+QString::fromLocal8Bit(err.readAll()).left(200),true);else message("编译进程失败",true);return;
         }
         graph->source=compiled.split(QChar(10));result=QJsonDocument::fromJson(f.readAll()).object();
+        if(result["vmTrace"].toObject().contains("input"))runInput=result["vmTrace"].toObject()["input"].toString();
         steps=result["vmTrace"].toObject()["steps"].toArray();
         auto ds=result["diagnostics"].toArray();
         if(!ds.empty()||!result["success"].toBool()){
@@ -237,7 +305,12 @@ class Studio:public QWidget{
             QStringList errors;
             for(QJsonValue x:ds)errors<<QString("L%1   %2   %3").arg(x["startLine"].toInt()).arg(x["stage"].toString()).arg(diagnosticText(x.toObject()));
             if(!errors.empty()){logs[1]=errors.join("\n");showLog();}
-            if(steps.isEmpty()){result=Obj{};return;}
+            if(steps.isEmpty()){
+                result=Obj{};
+                if(smoke && QCoreApplication::arguments().contains("--test-spans"))
+                    QTimer::singleShot(0,this,[this]{test();});
+                return;
+            }
         }else message(QString("编译完成     ·     %1 个词法单元     ·     %2 个函数     ·     %3 帧执行记录     ·     %4")
             .arg(result["tokens"].toArray().size()).arg(result["irFunctions"].toArray().size()).arg(steps.size())
             .arg(result["irVerified"].toBool()?"IR 校验通过":"IR 未验证"));
@@ -248,6 +321,8 @@ class Studio:public QWidget{
             logs[0]+=finished?"\n\n运行结束":"\n\n执行记录已停止，程序尚未结束";
             logs[0]+="  ·  程序输出\n";
             logs[0]+=logs[2].isEmpty()?QString("（无标准输出）"):logs[2];
+            if(result["vmTrace"].toObject()["traceTruncated"].toBool())
+                logs[0]+="\n回放仅保留前 "+QString::number(steps.size()-1)+" 条指令。";
             logs[1]="0 个错误";
         }
         showLog();
@@ -261,12 +336,55 @@ class Studio:public QWidget{
         for(QJsonValue op:result["vmInstructions"].toArray())
             lines<<QString("%1    %2   %3").arg(op["pc"].toInt(),4,10,QChar('0')).arg(op["function"].toString(),-10).arg(op["text"].toString());
         asmView->setPlainText(lines.join('\n'));timeline->setRange(0,qMax(0,int(steps.size()-1)));timeline->setValue(0);
+        firstFramePending=true;
         buildCalls();refresh();
         if(!ds.empty())edit->mark(diagnosticRange(ds.first().toObject()));
         if(smoke)QTimer::singleShot(300,this,[this]{test();});
     }
     int inputTestPass=0;
     void test(){
+        if(QCoreApplication::arguments().contains("--test-spans")){
+            const QStringList statements{"int value=2; value=value+missing;", "char c=123;", "int a[true];"};
+            const QStringList expected{"missing","123","true"};
+            if(inputTestPass>0){
+                const auto selections=edit->extraSelections();
+                if(selections.size()!=1 || selections.first().cursor.selectedText()!=expected[inputTestPass-1]){
+                    QCoreApplication::exit(10);
+                    return;
+                }
+            }
+            if(inputTestPass==statements.size()){QCoreApplication::exit(0);return;}
+            edit->setPlainText("class Diagnostic { void main(){ "+statements[inputTestPass++]+" } }");
+            run();
+            return;
+        }
+        if(QCoreApplication::arguments().contains("--test-finish")){
+            if(inputTestPass++==0){
+                edit->setPlainText("class Finish {\n void main(){\n int i;\n int n;\n"
+                    " for(i=0;i<3000;i++){}\n printf(\"Enter count: \");\n"
+                    " n=readInt();\n printf(\"%d\",n);\n }\n}");
+                run();
+                return;
+            }
+            auto trace=result["vmTrace"].toObject();
+            bool ok=promptDisplayed && trace["completed"].toBool() &&
+                    trace["traceTruncated"].toBool() && steps.size()==2001 && logs[2]=="Enter count: 7";
+            if(!steps.isEmpty()){
+                int line=steps.first()["startLine"].toInt();
+                edit->toggleBreakpoint(edit->document()->findBlockByNumber(line-1));
+                continueReplay();
+                ok &= timeline->value()==0 && !firstFramePending;
+                continueReplay();
+                ok &= timeline->value()>0;
+            }
+            QCoreApplication::exit(ok?0:9);
+            return;
+        }
+        if(QCoreApplication::arguments().contains("--test-live")){
+            if(inputTestPass++==0){inputBox->setPlainText("3");load(dir()+"/examples/InputSort.lemon");return;}
+            QCoreApplication::exit(liveRequests==3 && logs[2].trimmed()=="-7 2 8"?0:8);
+            return;
+        }
         if(QCoreApplication::arguments().contains("--test-input")){
             if(inputTestPass==0){
                 ++inputTestPass;outputs->setCurrentIndex(3);
@@ -286,6 +404,34 @@ class Studio:public QWidget{
         ok &= calls->findItems("fib(4)",Qt::MatchExactly|Qt::MatchRecursive,0).size()>0;
         bool arrayChange=false;for(int n=1;n<steps.size();++n)arrayChange|=changes(n).join(" ").contains("values[3]");
         ok &= arrayChange;
+        auto triggerKey=[this](QKeySequence key){
+            for(auto action:findChildren<QAction*>()){
+                if(action->shortcut()==key){action->trigger();return true;}
+            }
+            return false;
+        };
+        int caller=0;
+        while(caller<steps.size() && steps.at(caller)["startLine"].toInt()!=16)++caller;
+        ok &= caller<steps.size();
+        timeline->setValue(caller);
+        ok &= triggerKey(QKeySequence(Qt::Key_F11));
+        auto current=[this]{return steps.at(timeline->value()).toObject();};
+        ok &= current()["startLine"].toInt()==3 && current()["frames"].toArray().size()==2;
+        ok &= triggerKey(QKeySequence(Qt::SHIFT|Qt::Key_F11));
+        ok &= current()["startLine"].toInt()==16 && current()["frames"].toArray().size()==1;
+        timeline->setValue(caller);
+        ok &= triggerKey(QKeySequence(Qt::Key_F10));
+        ok &= current()["startLine"].toInt()==15 && current()["frames"].toArray().size()==1;
+        edit->setTextCursor(QTextCursor(edit->document()->findBlockByNumber(14)));
+        ok &= triggerKey(QKeySequence(Qt::Key_F9)) && edit->hasBreakpoint(15);
+        timeline->setValue(0);
+        ok &= triggerKey(QKeySequence(Qt::CTRL|Qt::Key_F5));
+        int firstHit=timeline->value();
+        ok &= current()["startLine"].toInt()==15;
+        ok &= triggerKey(QKeySequence(Qt::CTRL|Qt::Key_F5));
+        ok &= timeline->value()>firstHit+1 && current()["startLine"].toInt()==15;
+        ok &= triggerKey(QKeySequence(Qt::Key_F9)) && !edit->hasBreakpoint(15);
+        ok &= triggerKey(QKeySequence(Qt::CTRL|Qt::Key_F5)) && timeline->value()==timeline->maximum();
         for(int i=0;i<6;i++){
             selectStage(i);
             if(i==2||i==3)ok&=list->rowCount()>0;
@@ -369,6 +515,59 @@ class Studio:public QWidget{
         detail->setText(cfg?"控制流    /    箭头表示跳转方向":"双击节点深入子树    ·    拖动画布平移    ·    滚轮缩放");
         edit->locate(cfg&&anchor?anchor:o["startLine"].toInt());
     }
+    bool firstFramePending=true;
+    bool hitsBreakpoint(int index) const{
+        QJsonValue next=steps.at(index);
+        int line=next["startLine"].toInt();
+        if(line<=0 || !edit->hasBreakpoint(line))return false;
+        if(index==0)return true;
+        QJsonValue previous=steps.at(index-1);
+        return previous["startLine"]!=next["startLine"] ||
+               previous["fp"]!=next["fp"] ||
+               next["pc"].toInt()<=previous["pc"].toInt();
+    }
+    void continueReplay(){
+        if(steps.isEmpty() || result.isEmpty() || !compile->isEnabled() ||
+           compiled!=edit->toPlainText() || compiledOpt!=opt->isChecked())return;
+        stop();
+        selectStage(5);
+        if(timeline->value()==0 && firstFramePending){
+            firstFramePending=false;
+            if(hitsBreakpoint(0))return;
+        }
+        for(int index=timeline->value()+1;index<steps.size();++index){
+            if(hitsBreakpoint(index)){timeline->setValue(index);return;}
+        }
+        timeline->setValue(timeline->maximum());
+    }
+    enum class SourceStep { Over, Into, Out };
+    void advanceSource(SourceStep mode){
+        if(steps.isEmpty() || result.isEmpty() || !compile->isEnabled() ||
+           compiled!=edit->toPlainText() || compiledOpt!=opt->isChecked())return;
+        stop();
+        selectStage(5);
+        const int start=timeline->value();
+        const QJsonValue initial=steps.at(start);
+        const int depth=initial["frames"].toArray().size();
+        const int line=initial["startLine"].toInt();
+        QSet<int> visited;
+        visited.insert(initial["pc"].toInt());
+        for(int i=start+1;i<steps.size();++i){
+            const QJsonValue next=steps.at(i);
+            const int nextLine=next["startLine"].toInt();
+            const int nextDepth=next["frames"].toArray().size();
+            if(nextLine<=0)continue;
+            bool stopHere=nextDepth<depth;
+            if(mode==SourceStep::Into && nextDepth>depth)stopHere=true;
+            if(mode!=SourceStep::Out && nextDepth==depth){
+                const int pc=next["pc"].toInt();
+                stopHere=nextLine!=line || visited.contains(pc);
+                visited.insert(pc);
+            }
+            if(stopHere){timeline->setValue(i);return;}
+        }
+        timeline->setValue(timeline->maximum());
+    }
     void step(int n){
         if(n<0||n>=steps.size())return;
         auto s=steps[n].toObject();edit->locate(s["startLine"].toInt());
@@ -378,17 +577,38 @@ class Studio:public QWidget{
         sel.format.setBackground(QColor("#D6F3E6"));sel.format.setProperty(QTextFormat::FullWidthSelection,true);
         if(b.isValid()){asmView->setTextCursor(sel.cursor);asmView->centerCursor();asmView->setExtraSelections({sel});}
         else {asmView->setExtraSelections({});asmView->moveCursor(QTextCursor::End);}
-        QStringList text{QString("PC %1     FP %2     SP %3").arg(s["pc"].toInt()).arg(s["fp"].toInt()).arg(s["sp"].toInt()),s["event"].toString(),"\n程序输出",s["stdout"].toString(),"\n调用栈"};
-        for(QJsonValue v:s["frames"].toArray())text<<QString("%1()    FP %2").arg(v["funcName"].toString()).arg(v["frameIndex"].toInt());
-        text<<"\n堆内存";
-        for(QJsonValue v:s["heap"].toArray()){
-            QStringList els;for(QJsonValue e:v["elements"].toArray())els<<e["value"].toString();
-            text<<QString("#%1   [%2]").arg(v["ref"].toInt()).arg(els.join(", "));
+        registers->setText(QString("PC %1      FP %2      SP %3").arg(s["pc"].toInt()).arg(s["fp"].toInt()).arg(s["sp"].toInt()));
+        const Obj previous=n>0?steps[n-1].toObject():Obj{};
+        QHash<int,Obj> oldSlots;
+        for(QJsonValue value:previous["stack"].toArray())
+            oldSlots.insert(value["absIndex"].toInt(),value.toObject());
+        slotsView->setRowCount(0);
+        for(QJsonValue value:s["stack"].toArray()){
+            const QString name=value["label"].toString();
+            if(!showTemps->isChecked() && name.startsWith("temp "))continue;
+            const int index=value["absIndex"].toInt();
+            auto old=oldSlots.value(index);
+            addRow(slotsView,{QString::number(index),name,value["value"].toString()},
+                   n>0 && (old["label"]!=value["label"] || old["value"]!=value["value"]));
         }
-        text<<"\n栈槽";
-        for(QJsonValue v:s["stack"].toArray())text<<QString("%1   %2   %3").arg(v["absIndex"].toInt(),3).arg(v["label"].toString(),-18).arg(v["value"].toString());
-        auto delta=changes(n);if(!delta.empty())text.prepend("本步变化\n"+delta.join('\n')+"\n");
-        memory->setPlainText(text.join('\n'));
+        framesView->setRowCount(0);
+        for(QJsonValue frame:s["frames"].toArray())
+            addRow(framesView,{frame["funcName"].toString(),QString::number(frame["frameIndex"].toInt())});
+        QHash<int,Arr> oldHeap;
+        for(QJsonValue array:previous["heap"].toArray())oldHeap.insert(array["ref"].toInt(),array["elements"].toArray());
+        heapView->setRowCount(0);
+        for(QJsonValue array:s["heap"].toArray()){
+            int ref=array["ref"].toInt(), index=0;
+            auto old=oldHeap.value(ref);
+            for(QJsonValue element:array["elements"].toArray()){
+                addRow(heapView,{QString("#%1").arg(ref),QString::number(index),element["value"].toString()},
+                       n>0 && (index>=old.size() || old[index]!=element));
+                ++index;
+            }
+        }
+        auto delta=changes(n);
+        memory->setPlainText(s["event"].toString()+"\n\n本步变化\n"+
+            (delta.isEmpty()?QString("无"):delta.join('\n'))+"\n\n程序输出\n"+s["stdout"].toString());
         if(n==timeline->maximum())stop();
     }
 public:
@@ -416,8 +636,12 @@ public:
         compile=tool("run","编译运行",[this]{run();},bm,QKeySequence(Qt::Key_F5));
         sep();
         tool("Ⅱ","暂停",[this]{stop();},dm);
-        tool("■","停止回放",[this]{stop();timeline->setValue(0);},dm);
-        tool("➜","单步执行",[this]{selectStage(5);stop();timeline->setValue(timeline->value()+1);},dm,QKeySequence(Qt::Key_F10));
+        tool("■","停止回放",[this]{stop();firstFramePending=true;timeline->setValue(0);},dm);
+        dm->addAction("设置或取消当前行断点",this,[this]{edit->toggleBreakpoint(edit->textCursor().block());},QKeySequence(Qt::Key_F9));
+        dm->addAction("继续到下一断点",this,[this]{continueReplay();},QKeySequence(Qt::CTRL|Qt::Key_F5));
+        tool("➜","逐过程（跳过调用）",[this]{advanceSource(SourceStep::Over);},dm,QKeySequence(Qt::Key_F10));
+        tool("↘","逐语句（进入调用）",[this]{advanceSource(SourceStep::Into);},dm,QKeySequence(Qt::Key_F11));
+        tool("↗","跳出当前函数",[this]{advanceSource(SourceStep::Out);},dm,QKeySequence(Qt::SHIFT|Qt::Key_F11));
         h->addStretch();button(h,"折叠对照",[this]{compareFold();});h->addWidget(opt);opt->setChecked(true);
         auto nav=band(v,"tools");nav->setContentsMargins(5,0,0,0);
         tabs->setExpanding(false);tabs->setDrawBase(false);nav->addWidget(tabs);nav->addStretch();
@@ -472,21 +696,40 @@ public:
             auto view=viewer(pane);pv->addWidget(view);if(i)lbc=view;else jvm=view;
         }
         auto vm=new QWidget;pages->addWidget(vm);auto vv=column(vm);auto controls=row(vv);
-        button(controls,"复位",[this]{stop();timeline->setValue(0);});
-        button(controls,"上一步",[this]{stop();timeline->setValue(timeline->value()-1);});
+        button(controls,"复位",[this]{stop();firstFramePending=true;timeline->setValue(0);});
+        button(controls,"上一条指令",[this]{stop();timeline->setValue(timeline->value()-1);});
         play=button(controls,"播放",[this]{
             if(clock.isActive()){stop();return;}
             if(timeline->value()==timeline->maximum())timeline->setValue(0);
+            if(timeline->value()==0 && firstFramePending){
+                firstFramePending=false;
+                if(hitsBreakpoint(0))return;
+            }
             play->setText("暂停");clock.start(160);
         });
-        button(controls,"下一步",[this]{stop();timeline->setValue(timeline->value()+1);});
+        button(controls,"下一条指令",[this]{stop();timeline->setValue(timeline->value()+1);});
         controls->addWidget(timeline,1);counter=label(controls,"");counter->setMinimumWidth(92);
         auto vmSplit=new QSplitter;vv->addWidget(vmSplit,1);
-        calls->setHeaderLabels({"调用 · 点击跳至进入","返回值"});vmSplit->addWidget(calls);
+        calls->setHeaderLabels({"调用 · 点击跳至进入","返回值"});auto instructionTabs=new QTabWidget;vmSplit->addWidget(instructionTabs);
+        calls->setIndentation(14);
+        calls->header()->setStretchLastSection(false);
+        calls->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        instructionTabs->addTab(calls,"调用树");
         connect(calls,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem* item,int col){
             auto where=item->data(col,Qt::UserRole);if(where.isValid()){stop();timeline->setValue(where.toInt());}
         });
-        asmView=viewer(vmSplit);memory=viewer(vmSplit);memory->setObjectName("memory");
+        asmView=viewer(nullptr);instructionTabs->insertTab(0,asmView,"执行指令");instructionTabs->setCurrentIndex(0);
+        auto statePanel=new QWidget;vmSplit->addWidget(statePanel);
+        auto inspector=column(statePanel);inspector->addWidget(registers);
+        registers->setMargin(6);
+        auto state=new QTabWidget;inspector->addWidget(state);
+        auto locals=new QWidget;auto layout=column(locals);layout->addWidget(showTemps);layout->addWidget(slotsView);
+        setupTable(slotsView,{"槽位","名称","当前值"});setupTable(heapView,{"数组","下标","当前值"});
+        setupTable(framesView,{"函数","帧指针"});
+        state->addTab(locals,"栈槽");state->addTab(heapView,"堆数组");state->addTab(framesView,"调用栈");
+        memory=viewer(nullptr);memory->setObjectName("memory");state->addTab(memory,"事件与输出");
+        connect(showTemps,&QCheckBox::toggled,this,[this]{step(timeline->value());});
+        vmSplit->setSizes({500,420});
         for(auto w:{vm,dual->widget(0),dual->widget(1)})w->setStyleSheet("QWidget {background:#e2ebf7;} QPlainTextEdit {background:white;}");auto empty=new QLabel("按 F5 编译并查看结果");empty->setStyleSheet("background:white;");empty->setAlignment(Qt::AlignCenter);pages->addWidget(empty);
         auto bottom=new QWidget;vertical->addWidget(bottom);auto bv=column(bottom);
         outputs->setObjectName("outputs");outputs->setExpanding(false);outputs->setDrawBase(false);
@@ -507,13 +750,14 @@ public:
         wm->addAction("还原布局",this,[=]{left->show();bottom->show();split->setSizes({515,965});vertical->setSizes({620,142});});
         help->addAction("关于 Lemon Studio",this,[this]{QMessageBox::about(this,"Lemon Studio","LemonC 编译过程可视化\nF5 编译运行    F10 单步执行\n双击节点展开子树，滚轮缩放，拖动平移。");});
         split->setSizes({515,965});vertical->setSizes({620,142});
-        connect(&clock,&QTimer::timeout,this,[this]{timeline->setValue(timeline->value()+1);});
-        connect(timeline,&QSlider::valueChanged,this,[this](int n){step(n);});
+        connect(&clock,&QTimer::timeout,this,[this]{timeline->setValue(timeline->value()+1);if(!steps.isEmpty() && hitsBreakpoint(timeline->value()))stop();});
+        connect(timeline,&QSlider::valueChanged,this,[this](int n){firstFramePending=(n==0);step(n);});
         connect(timeline,&QSlider::sliderPressed,this,[this]{stop();});
         connect(methods,&QComboBox::currentIndexChanged,this,[this]{refresh();});
         connect(tabs,&QTabBar::currentChanged,this,[this]{refresh();});
         connect(edit,&QPlainTextEdit::textChanged,this,[this]{modified=true;invalidate();});
         connect(opt,&QCheckBox::toggled,this,[this]{invalidate();});
+        connect(&engine,&QProcess::readyReadStandardOutput,this,[this]{handleInputRequest();});
         connect(&engine,&QProcess::finished,this,[this](int code){complete(code);});
         connect(&engine,&QProcess::errorOccurred,this,[this](auto){compile->setEnabled(true);message(engine.errorString(),true);});
         QTimer::singleShot(0,this,[this]{load(dir()+"/Orbit.lemon");});

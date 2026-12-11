@@ -55,6 +55,7 @@ public final class AstPrinter {
             TypedAst.VarDecl node = (TypedAst.VarDecl) statement;
             line(depth, "VarDecl " + node.getDeclaration().getType() + " "
                     + node.getDeclaration().getName());
+            if (node.length != null) expression(node.length, depth + 1);
             if (node.getInitializer() != null) expression(node.getInitializer(), depth + 1);
         } else if (statement instanceof TypedAst.ArrayAssign) {
             TypedAst.ArrayAssign node = (TypedAst.ArrayAssign) statement;
@@ -128,6 +129,8 @@ public final class AstPrinter {
         } else if (expression instanceof TypedAst.Id) {
             TypedAst.Id node = (TypedAst.Id) expression;
             line(depth, "Id " + node.getName() + " : " + node.getType());
+        } else if (expression instanceof TypedAst.CharLiteral) {
+            line(depth, "CharLiteral " + ((TypedAst.CharLiteral) expression).value + " : char");
         } else if (expression instanceof TypedAst.IntLiteral) {
             line(depth, "IntLiteral " + ((TypedAst.IntLiteral) expression).getValue() + " : int");
         } else if (expression instanceof TypedAst.FloatLiteral) {

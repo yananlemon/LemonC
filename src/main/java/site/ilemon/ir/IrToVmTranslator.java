@@ -194,8 +194,9 @@ public class IrToVmTranslator {
             case GE: translateCompare(instr, Opcode.JGE); break;
             case LE: translateCompare(instr, Opcode.JLE); break;
 
+            case PRINT_CHAR:
             case PRINT: {
-                Instruction p = new Instruction(Opcode.PRINT);
+                Instruction p = new Instruction(instr.getOpcode() == IrOpcode.PRINT_CHAR ? Opcode.PRINT_CHAR : Opcode.PRINT);
                 p.getOperands().add(mapConstOrVReg(instr.getOperands().get(0)));
                 instrStream.add(p);
                 break;

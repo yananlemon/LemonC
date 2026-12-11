@@ -29,6 +29,41 @@ import static org.junit.Assert.assertTrue;
 public class BackendEquivalenceTest {
 
     @Test
+    public void jvmParameterSlotLimitCountsDoubleAsTwo() throws Exception {
+        for (int slots = 254; slots <= 256; slots++) {
+            String name = "SlotBoundary" + slots;
+            StringBuilder params = new StringBuilder();
+            for (int n = 0; n < slots / 2; n++) {
+                if (n > 0) params.append(',');
+                params.append("double d").append(n);
+            }
+            if (slots % 2 == 1) params.append(",int last");
+            IrProgram ir = compileToLemonIr(writeSource(name, "class " + name
+                    + "{void f(" + params + "){} void main(){printf(\"ok\");}}"));
+            assertEquals("ok", runVm(ir));
+            if (slots <= 255) assertEquals("ok", runJvm(ir));
+            else {
+                site.ilemon.exception.CompilerException error = org.junit.Assert.assertThrows(
+                        site.ilemon.exception.CompilerException.class, () -> new IrToJvmTranslator(ir).translate());
+                assertTrue(error.getMessage().contains("256 parameter slots"));
+            }
+        }
+    }
+
+    @Test
+    public void dynamicArraysAndCharactersRunOnBothTargets() throws Exception {
+        File source = writeSource("CharArrayDemo", "class CharArrayDemo {"
+                + "int size(){printf(\"alloc \");return 2;}"
+                + "char head(char a[]){return a[0];}"
+                + "void main(){char a[size()+1]; a[0]='Q'; double d='A';"
+                + " int zero=0; bool empty[zero];"
+                + " printf(\"%c %d %f %d\",head(a),a.length,d,empty.length);}}");
+        IrProgram program = compileToLemonIr(source);
+        assertEquals("alloc Q 3 65.0 0", runVm(program));
+        assertEquals("alloc Q 3 65.0 0", runJvm(program));
+    }
+
+    @Test
     public void initializedAndBlockLocalDeclarationsMatchAcrossBackends() throws Exception {
         File sourceFile = writeSource("BlockDeclarationIntegration",
                 "class BlockDeclarationIntegration {\n" +

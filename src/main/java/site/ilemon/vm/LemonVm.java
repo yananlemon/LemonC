@@ -41,7 +41,11 @@ public class LemonVm {
     public LemonVm(Script script) { this(script, System.in); }
 
     public LemonVm(Script script, java.io.InputStream stdin) {
-        input = new site.ilemon.runtime.LemonInput(stdin);
+        this(script, stdin, null);
+    }
+
+    public LemonVm(Script script, java.io.InputStream stdin, site.ilemon.runtime.LemonInput.Prompt prompt) {
+        input = new site.ilemon.runtime.LemonInput(stdin, prompt);
         this.script = script;
         this.output = new StringBuilder();
         this.debugMode = false;
@@ -72,6 +76,12 @@ public class LemonVm {
      * 出错前已经产生的输出——JVM 后端是直接写 stdout 的，出错前的输出天然可见，
      * VM 后端要靠它才能表现一致。</p>
      */
+    private java.util.function.Consumer<String> outputListener;
+
+    public void setOutputListener(java.util.function.Consumer<String> listener) {
+        outputListener = listener;
+    }
+
     public String getOutput() {
         return output.toString();
     }
@@ -248,14 +258,22 @@ public class LemonVm {
             case ARR_LEN: executeArrLen(instr); break;
 
             // ---- I/O 与控制 ----
-            case PRINT:    executePrint(instr);   break;
+            case PRINT_CHAR:
+            case PRINT:
+                int previousLength = output.length();
+                executePrint(instr);
+                if (outputListener != null) outputListener.accept(output.substring(previousLength));
+                break;
             case READ_INT:
                 try {
                     resolveDestAndSet(instr.getOperand(0), Value.ofInt(input.readInt(
                             instr.getSourceSpan().getStartLine(), instr.getSourceSpan().getStartColumn())));
                 } catch (IllegalArgumentException ex) { throw new VmException(ex.getMessage()); }
                 break;
-            case PRINT_NL: executePrintNL();      break;
+            case PRINT_NL:
+                executePrintNL();
+                if (outputListener != null) outputListener.accept("\n");
+                break;
             case EXIT:     script.setRunning(false); break;
 
             default:
@@ -720,6 +738,10 @@ public class LemonVm {
 
     private void executePrint(Instruction instr) {
         Value val = resolveSourceValue(instr.getOperand(0));
+        if (instr.getOpcode() == Opcode.PRINT_CHAR) {
+            output.append((char)val.intValue);
+            return;
+        }
         switch (val.type) {
             case INT:    output.append(val.intValue); break;
             case FLOAT:  output.append(val.floatValue); break;

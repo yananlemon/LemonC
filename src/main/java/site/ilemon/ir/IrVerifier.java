@@ -429,6 +429,11 @@ public final class IrVerifier {
                 requireOperandCount(instruction, 1);
                 requireArray(instruction.getOperands().get(0), instruction);
                 break;
+            case PRINT_CHAR:
+                requireNoResult(instruction);
+                requireOperandCount(instruction, 1);
+                requireType(instruction.getOperands().get(0), IrType.INT, instruction);
+                break;
             case PRINT:
                 requireNoResult(instruction);
                 requireOperandCount(instruction, 1);

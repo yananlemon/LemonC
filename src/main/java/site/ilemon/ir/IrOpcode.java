@@ -48,6 +48,7 @@ public enum IrOpcode {
     // ---- I/O ----
     READ_INT,
     PRINT,      // PRINT v_src
-    PRINT_NL,   // PRINT_NL
+    PRINT_CHAR, // PRINT_CHAR v_src
+    PRINT_NL,
     EXIT        // EXIT
 }

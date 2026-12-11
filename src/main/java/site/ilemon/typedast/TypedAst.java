@@ -43,11 +43,12 @@ public final class TypedAst {
 
     public static final class Type {
         public enum Kind {
-            INT, FLOAT, DOUBLE, BOOL, STRING, VOID,
+            CHAR, CHAR_ARRAY, INT, FLOAT, DOUBLE, BOOL, STRING, VOID,
             INT_ARRAY, FLOAT_ARRAY, DOUBLE_ARRAY, BOOL_ARRAY,
             ERROR
         }
 
+        public static final Type CHAR = new Type(Kind.CHAR, -1);
         public static final Type INT = new Type(Kind.INT, -1);
         public static final Type FLOAT = new Type(Kind.FLOAT, -1);
         public static final Type DOUBLE = new Type(Kind.DOUBLE, -1);
@@ -65,7 +66,7 @@ public final class TypedAst {
         }
 
         public static Type array(Kind kind, int size) {
-            if (kind != Kind.INT_ARRAY && kind != Kind.FLOAT_ARRAY
+            if (kind != Kind.CHAR_ARRAY && kind != Kind.INT_ARRAY && kind != Kind.FLOAT_ARRAY
                     && kind != Kind.DOUBLE_ARRAY && kind != Kind.BOOL_ARRAY) {
                 throw new IllegalArgumentException("not an array type: " + kind);
             }
@@ -92,16 +93,17 @@ public final class TypedAst {
         }
 
         public boolean isNumeric() {
-            return kind == Kind.INT || kind == Kind.FLOAT || kind == Kind.DOUBLE;
+            return kind == Kind.CHAR || kind == Kind.INT || kind == Kind.FLOAT || kind == Kind.DOUBLE;
         }
 
         public boolean isArray() {
-            return kind == Kind.INT_ARRAY || kind == Kind.FLOAT_ARRAY
+            return kind == Kind.CHAR_ARRAY || kind == Kind.INT_ARRAY || kind == Kind.FLOAT_ARRAY
                     || kind == Kind.DOUBLE_ARRAY || kind == Kind.BOOL_ARRAY;
         }
 
         public Type elementType() {
             switch (kind) {
+                case CHAR_ARRAY: return CHAR;
                 case INT_ARRAY:
                     return INT;
                 case FLOAT_ARRAY:
@@ -135,6 +137,8 @@ public final class TypedAst {
         @Override
         public String toString() {
             switch (kind) {
+                case CHAR: return "char";
+                case CHAR_ARRAY: return "char[]";
                 case INT:
                     return "int";
                 case FLOAT:
@@ -401,8 +405,13 @@ public final class TypedAst {
             this(declaration, initializer, SourceSpan.line(lineNumber));
         }
 
+        public final Expr length;
         public VarDecl(Declaration declaration, Expr initializer, SourceSpan sourceSpan) {
+            this(declaration, initializer, null, sourceSpan);
+        }
+        public VarDecl(Declaration declaration, Expr initializer, Expr length, SourceSpan sourceSpan) {
             super(sourceSpan);
+            this.length = length;
             this.declaration = Objects.requireNonNull(declaration, "declaration");
             this.initializer = initializer;
         }
@@ -779,6 +788,10 @@ public final class TypedAst {
         public List<Expr> getArguments() { return arguments; }
     }
 
+    public static final class CharLiteral extends Expr {
+        public final char value;
+        public CharLiteral(char value, SourceSpan span) { super(Type.CHAR, span); this.value = value; }
+    }
     public static final class IntLiteral extends Expr {
         private final int value;
         private final String rawValue;

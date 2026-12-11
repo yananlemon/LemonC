@@ -19,6 +19,8 @@ import site.ilemon.parser.Parser;
 import site.ilemon.parser.ParseDiagnostic;
 import site.ilemon.parser.ParseResult;
 import site.ilemon.semantic.SemanticVisitor;
+import site.ilemon.semantic.SemanticResult;
+import site.ilemon.source.SourceSpan;
 import site.ilemon.studio.StudioServer;
 import site.ilemon.typedast.TypedAst;
 import site.ilemon.vm.LemonVm;
@@ -33,7 +35,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
-import java.util.ArrayList;
 
 /**
  * LemonC command line entry point.
@@ -153,6 +154,7 @@ public class LemonC {
             if (!classFile.isFile() || classFile.length() == 0) {
                 throw new CompilerException("Jasmin did not generate class file: " + classFile.getPath());
             }
+            verifyGeneratedClass(classFile);
             return 0;
         } catch (CompilerException e) {
             err.println("compile failed: " + e.getMessage());
@@ -160,6 +162,23 @@ public class LemonC {
         } catch (IOException e) {
             err.println("io error: " + e.getMessage());
             return 1;
+        }
+    }
+
+    private static void verifyGeneratedClass(File classFile) throws IOException {
+        // Defining and resolving methods checks the class without running user initializers.
+        class OutputLoader extends ClassLoader {
+            void verify(byte[] bytes) {
+                Class<?> generated = defineClass(null, bytes, 0, bytes.length);
+                resolveClass(generated);
+                generated.getDeclaredMethods();
+            }
+        }
+        try {
+            new OutputLoader().verify(Files.readAllBytes(classFile.toPath()));
+        } catch (LinkageError invalid) {
+            Files.deleteIfExists(classFile.toPath());
+            throw new CompilerException("Invalid generated JVM class " + classFile + ": " + invalid);
         }
     }
 
@@ -180,27 +199,26 @@ public class LemonC {
     }
 
     private static void printSemanticDiagnostics(SemanticVisitor semantic, Lexer lexer, PrintStream err) {
-        ArrayList<String> diagnostics = semantic.getErrors();
-        ArrayList<Integer> lineNumbers = semantic.getErrorLineNumbers();
-        for (int i = 0; i < diagnostics.size(); i++) {
-            err.println(diagnostics.get(i));
-            if (i < lineNumbers.size()) {
-                printSourcePointer(lexer.getSourceLine(lineNumbers.get(i)), err);
-            }
+        for (SemanticResult.Diagnostic diagnostic : semantic.getResult().getLocatedDiagnostics()) {
+            err.println(diagnostic.message);
+            printSourcePointer(lexer, diagnostic.span, err);
         }
     }
 
-    private static void printSourcePointer(String sourceLine, PrintStream err) {
-        if (sourceLine == null || sourceLine.isEmpty()) {
-            return;
+    private static void printSourcePointer(Lexer lexer, SourceSpan span, PrintStream err) {
+        for (int line = span.getStartLine(); span.isKnown() && line <= span.getEndLine(); line++) {
+            String source = lexer.getSourceLine(line);
+            int first = line == span.getStartLine() ? span.getStartColumn() - 1 : 0;
+            int end = line == span.getEndLine() ? span.getEndColumn() - 1 : source.length();
+            if (line > span.getStartLine() && end == 0) continue;
+            err.println("    " + source);
+            StringBuilder marker = new StringBuilder("    ");
+            for (int i = 0; i < first && i < source.length(); i++)
+                marker.append(source.charAt(i) == '\t' ? '\t' : ' ');
+            marker.append('^');
+            for (int i = first + 1; i < end && i < source.length(); i++) marker.append('~');
+            err.println(marker);
         }
-        int column = firstNonWhitespaceColumn(sourceLine);
-        err.println("    " + sourceLine);
-        err.print("    ");
-        for (int i = 1; i < column; i++) {
-            err.print(' ');
-        }
-        err.println('^');
     }
 
     private static int runVmBackend(IrProgram irProgram, CompilerOptions options,
@@ -279,15 +297,6 @@ public class LemonC {
                     .append(System.lineSeparator());
         }
         return sb.toString();
-    }
-
-    private static int firstNonWhitespaceColumn(String sourceLine) {
-        for (int i = 0; i < sourceLine.length(); i++) {
-            if (!Character.isWhitespace(sourceLine.charAt(i))) {
-                return i + 1;
-            }
-        }
-        return 1;
     }
 
     private static void assembleWithJasmin(File outputDir, File ilFile, PrintStream out, PrintStream err, boolean verbose) {

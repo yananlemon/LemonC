@@ -89,6 +89,17 @@ public final class StudioEngine {
     }
 
     public static String analyzeAndTraceJson(String sourceCode, boolean optimize, int maxTraceSteps, String input) {
+        return analyzeAndTraceJson(sourceCode, optimize, maxTraceSteps, input, null);
+    }
+
+    public static String analyzeAndTraceJson(String sourceCode, boolean optimize, int maxTraceSteps,
+                                             String input, site.ilemon.runtime.LemonInput.Prompt prompt) {
+        return analyzeAndTraceJson(sourceCode, optimize, maxTraceSteps, input, prompt, null, false);
+    }
+
+    public static String analyzeAndTraceJson(String sourceCode, boolean optimize, int maxTraceSteps,
+            String input, site.ilemon.runtime.LemonInput.Prompt prompt,
+            java.util.function.Consumer<String> outputListener, boolean finishExecution) {
         String safeSource = sourceCode == null ? "" : sourceCode;
         String className = inferClassName(safeSource, "StudioDemo");
         int stepCap = maxTraceSteps <= 0 ? DEFAULT_MAX_TRACE_STEPS : Math.min(maxTraceSteps, 5000);
@@ -148,14 +159,10 @@ public final class StudioEngine {
             semanticResult = semantic.analyze(parseResult.getProgram());
             rawTypedProgram = semanticResult.getProgram();
             if (!semantic.passOrNot()) {
-                List<String> errs = semantic.getErrors();
-                List<Integer> lines = semantic.getErrorLineNumbers();
-                for (int i = 0; i < errs.size(); i++) {
-                    int line = i < lines.size() ? lines.get(i) : 1;
-                    String srcLine = lexer.getSourceLine(line);
-                    int col = firstNonWhitespaceColumn(srcLine);
-                    int endCol = Math.max(col + 1, srcLine.length() + 1);
-                    diagnostics.add(new StudioDiagnostic("SEMANTIC", line, col, line, endCol, errs.get(i)));
+                for (SemanticResult.Diagnostic diagnostic : semanticResult.getLocatedDiagnostics()) {
+                    SourceSpan span = diagnostic.span;
+                    diagnostics.add(new StudioDiagnostic("SEMANTIC", span.getStartLine(), span.getStartColumn(),
+                            span.getEndLine(), span.getEndColumn(), diagnostic.message));
                 }
             } else {
                 optTypedProgram = new AstOptimizer().optimize(rawTypedProgram);
@@ -224,7 +231,7 @@ public final class StudioEngine {
                 String lbcText = VmBytecodeWriter.write(script, irProgram.getClassName());
                 json.field("lbcText", lbcText);
                 serializeVmInstructions(json, script);
-                traceVmExecution(json, script, funcSlotMeta, stepCap, diagnostics, input);
+                traceVmExecution(json, script, funcSlotMeta, stepCap, diagnostics, input, prompt, outputListener, finishExecution);
 
             } catch (CompilerException e) {
                 json.field("irVerified", false);
@@ -377,6 +384,12 @@ public final class StudioEngine {
             json.field("detail", "Symbol: " + decl.getSymbol().getKind()
                     + (decl.getType().hasKnownArraySize() ? " [size=" + decl.getType().getArraySize() + "]" : ""));
             json.key("children").beginArray();
+            if (vd.length != null) {
+                TypedAst.Expr rawLength = rawStmt instanceof TypedAst.VarDecl ? ((TypedAst.VarDecl) rawStmt).length : null;
+                json.beginObject();
+                serializeExprNode(json, vd.length, rawLength, "length", withDiff, idGen);
+                json.endObject();
+            }
             if (vd.getInitializer() != null) {
                 TypedAst.Expr rawInit = (rawStmt instanceof TypedAst.VarDecl)
                         ? ((TypedAst.VarDecl) rawStmt).getInitializer() : null;
@@ -549,7 +562,7 @@ public final class StudioEngine {
         json.field("edgeLabel", edgeLabel == null ? "" : edgeLabel);
         String simple = "TypedAst." + expr.getClass().getSimpleName();
         json.field("kind", simple);
-        boolean isLit = expr instanceof TypedAst.IntLiteral
+        boolean isLit = expr instanceof TypedAst.CharLiteral || expr instanceof TypedAst.IntLiteral
                 || expr instanceof TypedAst.FloatLiteral
                 || expr instanceof TypedAst.DoubleLiteral
                 || expr instanceof TypedAst.BoolLiteral
@@ -569,7 +582,10 @@ public final class StudioEngine {
             json.endObject();
         }
 
-        if (expr instanceof TypedAst.IntLiteral) {
+        if (expr instanceof TypedAst.CharLiteral) {
+            json.field("label", "'" + ((TypedAst.CharLiteral)expr).value + "'");
+            json.key("children").beginArray().endArray();
+        } else if (expr instanceof TypedAst.IntLiteral) {
             TypedAst.IntLiteral lit = (TypedAst.IntLiteral) expr;
             json.field("label", String.valueOf(lit.getValue()));
             json.field("detail", "raw: " + lit.getRawValue() + " | effect: PURE");
@@ -679,6 +695,7 @@ public final class StudioEngine {
     private static boolean sameExprShape(TypedAst.Expr a, TypedAst.Expr b) {
         if (a == null || b == null) return a == b;
         if (!a.getClass().equals(b.getClass())) return false;
+        if (a instanceof TypedAst.CharLiteral) return ((TypedAst.CharLiteral)a).value == ((TypedAst.CharLiteral)b).value;
         if (a instanceof TypedAst.IntLiteral) {
             return ((TypedAst.IntLiteral) a).getValue() == ((TypedAst.IntLiteral) b).getValue();
         }
@@ -698,6 +715,7 @@ public final class StudioEngine {
 
     private static String summarizeExpr(TypedAst.Expr e) {
         if (e == null) return "";
+        if (e instanceof TypedAst.CharLiteral) return "'" + ((TypedAst.CharLiteral)e).value + "'";
         if (e instanceof TypedAst.IntLiteral) return String.valueOf(((TypedAst.IntLiteral) e).getValue());
         if (e instanceof TypedAst.FloatLiteral) return ((TypedAst.FloatLiteral) e).getValue() + "f";
         if (e instanceof TypedAst.DoubleLiteral) return ((TypedAst.DoubleLiteral) e).getValue() + "d";
@@ -916,13 +934,21 @@ public final class StudioEngine {
                                          Script script,
                                          Map<String, Map<Integer, SlotMeta>> funcSlotMeta,
                                          int maxSteps,
-                                         List<StudioDiagnostic> diagnostics, String input) {
-        LemonVm vm = new LemonVm(script, new java.io.ByteArrayInputStream(input.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        vm.setInstructionLimit(maxSteps);
+                                         List<StudioDiagnostic> diagnostics, String input, site.ilemon.runtime.LemonInput.Prompt prompt,
+                                         java.util.function.Consumer<String> outputListener, boolean finishExecution) {
+        StringBuilder transcript = new StringBuilder(input);
+        site.ilemon.runtime.LemonInput.Prompt record = prompt == null ? null : (line, ordinal) -> {
+            String value = prompt.read(line, ordinal);
+            if (value != null) transcript.append('\n').append(value);
+            return value;
+        };
+        LemonVm vm = new LemonVm(script, new java.io.ByteArrayInputStream(input.getBytes(java.nio.charset.StandardCharsets.UTF_8)), record);
+        vm.setInstructionLimit(finishExecution ? LemonVm.DEFAULT_INSTRUCTION_LIMIT : maxSteps);
+        vm.setOutputListener(outputListener);
 
         Map<Integer, Integer> lineHits = new TreeMap<Integer, Integer>();
         json.key("vmTrace").beginObject();
-        json.field("input", input);
+
         json.key("steps").beginArray();
 
         int stepIndex = 0;
@@ -949,6 +975,7 @@ public final class StudioEngine {
                 stepIndex++;
                 writeVmSnapshot(json, vm, funcSlotMeta, stepIndex, executedDesc);
             }
+            while (finishExecution && script.isRunning()) vm.step();
             completed = !script.isRunning();
         } catch (VmException e) {
             runtimeError = e.getDiagnostic();
@@ -967,8 +994,10 @@ public final class StudioEngine {
         }
 
         json.endArray(); // end steps
+        json.field("input", transcript.toString());
         json.field("completed", completed);
         json.field("stepCount", stepIndex);
+        json.field("traceTruncated", vm.getInstructionCount() > stepIndex);
         json.field("output", vm.getOutput());
         if (runtimeError != null) {
             json.field("runtimeError", runtimeError);
@@ -1203,16 +1232,6 @@ public final class StudioEngine {
         else if (nl >= 0) cut = nl;
         else if (cr >= 0) cut = cr;
         return cut >= 0 ? msg.substring(0, cut).trim() : msg.trim();
-    }
-
-    private static int firstNonWhitespaceColumn(String sourceLine) {
-        if (sourceLine == null) return 1;
-        for (int i = 0; i < sourceLine.length(); i++) {
-            if (!Character.isWhitespace(sourceLine.charAt(i))) {
-                return i + 1;
-            }
-        }
-        return 1;
     }
 
     private static String escapeDisplay(String s) {

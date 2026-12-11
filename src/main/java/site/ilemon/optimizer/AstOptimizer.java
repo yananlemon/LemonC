@@ -43,7 +43,7 @@ public final class AstOptimizer {
         if (statement instanceof TypedAst.VarDecl) {
             TypedAst.VarDecl node = (TypedAst.VarDecl) statement;
             return new TypedAst.VarDecl(node.getDeclaration(),
-                    optimizeExpression(node.getInitializer()), node.getSourceSpan());
+                    optimizeExpression(node.getInitializer()), optimizeExpression(node.length), node.getSourceSpan());
         }
         if (statement instanceof TypedAst.ArrayAssign) {
             TypedAst.ArrayAssign node = (TypedAst.ArrayAssign) statement;

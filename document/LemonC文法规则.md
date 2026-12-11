@@ -97,6 +97,7 @@ floatLiteral ::= (digit+ "." digit* | "." digit+) "f"? | digit+ exponent "f" | d
 doubleLiteral ::= (digit+ ("." digit*)? | "." digit+) exponent "d"? | (digit+ "." digit* | "." digit+ | digit+) "d"
 exponent ::= ("e" | "E") ("+" | "-")? digit+
 stringLiteral ::= "\"" anyCharExceptQuoteOrNewline* "\""
+charLiteral ::= "'" singleUtf16CodeUnitOrEscape "'"
 boolLiteral ::= "true" | "false"
 ```
 
@@ -165,7 +166,7 @@ methodList ::= method*
 
 ```ebnf
 method ::= methodReturnType methodNameToken "(" formalParams? ")" methodBody
-methodReturnType ::= "void" | "int" | "float" | "double" | "bool"
+methodReturnType ::= "void" | "int" | "char" | "float" | "double" | "bool"
 methodBody ::= "{" blockItem* "}"
 blockItem ::= localVarDecl | stmt
 ```
@@ -183,14 +184,14 @@ formalParams ::= formalParam ("," formalParam)*
 formalParam ::= valueParam | arrayParam
 valueParam ::= paramType identifier
 arrayParam ::= paramType identifier "[" "]"
-paramType ::= "int" | "float" | "double" | "bool"
+paramType ::= "int" | "char" | "float" | "double" | "bool"
 ```
 
 当前实现细节：
 
 - 形参不支持 `void`。
 - 形参不支持 `String`。
-- 数组形参只能写 `int a[]`、`float a[]`、`double a[]`、`bool a[]`。
+- 数组形参只能写 `int a[]`、`float a[]`、`double a[]`、`bool a[]`、`char a[]`。
 - 数组形参不能写固定大小，例如 `int a[3]` 会在 Parser 阶段失败。
 
 ## 5. 局部变量声明
@@ -198,22 +199,21 @@ paramType ::= "int" | "float" | "double" | "bool"
 ```ebnf
 localVarDecl ::= scalarDecl | arrayDecl
 scalarDecl ::= localType identifier ("=" expr)? ";"
-arrayDecl ::= localType identifier "[" positiveIntLiteral "]" ";"
-localType ::= "int" | "float" | "double" | "bool"
-positiveIntLiteral ::= intLiteral
+arrayDecl ::= localType identifier "[" expr "]" ";"
+localType ::= "int" | "char" | "float" | "double" | "bool"
 ```
 
 当前实现细节：
 
-- 数组大小必须是正整数。
-- 数组大小必须是整数 token，不支持表达式。
-- 当前支持 `int[]`、`float[]`、`double[]`、`bool[]`。
+- 直接写定的长度须为正整数。
+- 运行时长度表达式须为 int，每次执行声明时求值一次。运行时长度为零可创建空数组，负数触发运行时错误。
+- 当前支持 `int[]`、`float[]`、`double[]`、`bool[]`、`char[]`。
 - 标量支持可选初始化，例如 `int x = 1;`。
 - 数组声明不支持初始化表达式。
 - 局部声明可位于方法体或嵌套块中的任意 block-item 位置。
 - 不支持全局变量。
 - 不支持 `String` 变量。
-- 不支持 `char`、指针、结构体、对象类型。
+- 不支持指针、结构体、对象类型。
 
 ## 6. 语句
 
@@ -331,6 +331,7 @@ term ::= factor (("*" | "/" | "%") factor)*
 
 factor ::= "(" expr ")"
          | "-" factor
+         | charLiteral
          | intLiteral
          | floatLiteral
          | doubleLiteral
@@ -401,14 +402,12 @@ arrayLength ::= identifier "." "length"
 ## 9. 当前不支持的语法
 
 ```text
-char 类型
 String 变量、String 参数、String 返回值
 指针
 结构体 / 类字段 / 多 class
 全局变量
 数组初始化：int a[3] = ...
 数组字面量
-动态数组大小：int a[n];
 空语句：;
 do while
 switch

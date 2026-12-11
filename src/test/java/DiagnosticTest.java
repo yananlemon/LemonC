@@ -25,6 +25,23 @@ import static org.junit.Assert.fail;
 public class DiagnosticTest {
 
     @Test
+    public void semanticRangesDistinguishErrorsOnOneLine() throws Exception {
+        String line = "\tint value=2; value=value+missing; char c=123; int a[true];";
+        File file = writeSource("Ranges", "class Ranges { void main(){\n" + line + "\n}}");
+        SemanticVisitor semantic = SemanticVisitor.collecting();
+        semantic.visit(new Parser(new Lexer(file)).parse());
+        List<site.ilemon.semantic.SemanticResult.Diagnostic> diagnostics =
+                semantic.getResult().getLocatedDiagnostics();
+        String[] tokens = {"missing", "123", "true"};
+        assertEquals(tokens.length, diagnostics.size());
+        for (int i = 0; i < tokens.length; i++) {
+            int column = line.indexOf(tokens[i]) + 1;
+            assertEquals(site.ilemon.source.SourceSpan.of(2, column, 2, column + tokens[i].length()),
+                    diagnostics.get(i).span);
+        }
+    }
+
+    @Test
     public void lexerRecordsTokenColumns() throws Exception {
         File file = writeSource("Test", "class Test {\n    void main() {}\n}\n");
         Lexer lexer = new Lexer(file);

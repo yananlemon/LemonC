@@ -27,8 +27,7 @@ public final class SemanticVisitor {
     private static final int MAX_ANALYSIS_DEPTH = 256;
 
     private final boolean collectErrors;
-    private final ArrayList<String> errors = new ArrayList<String>();
-    private final ArrayList<Integer> errorLineNumbers = new ArrayList<Integer>();
+    private final ArrayList<SemanticResult.Diagnostic> errors = new ArrayList<SemanticResult.Diagnostic>();
     private final IdentityHashMap<Ast.Expr.Base, TypedAst.Expr> typedExpressions =
             new IdentityHashMap<Ast.Expr.Base, TypedAst.Expr>();
     private final IdentityHashMap<Ast.Stmt.Base, TypedAst.Stmt> typedStatements =
@@ -65,7 +64,7 @@ public final class SemanticVisitor {
     public SemanticResult analyze(Ast.Program.Base source) {
         reset();
         TypedAst.Program program = analyzeProgram(source);
-        this.result = new SemanticResult(program, errors, errorLineNumbers,
+        this.result = new SemanticResult(program, errors,
                 typedExpressions, typedStatements);
         return result;
     }
@@ -79,11 +78,15 @@ public final class SemanticVisitor {
     }
 
     public ArrayList<String> getErrors() {
-        return new ArrayList<String>(errors);
+        ArrayList<String> messages = new ArrayList<String>();
+        for (SemanticResult.Diagnostic diagnostic : errors) messages.add(diagnostic.message);
+        return messages;
     }
 
     public ArrayList<Integer> getErrorLineNumbers() {
-        return new ArrayList<Integer>(errorLineNumbers);
+        ArrayList<Integer> lines = new ArrayList<Integer>();
+        for (SemanticResult.Diagnostic diagnostic : errors) lines.add(diagnostic.span.getStartLine());
+        return lines;
     }
 
     public SemanticResult getResult() {
@@ -99,7 +102,6 @@ public final class SemanticVisitor {
 
     private void reset() {
         errors.clear();
-        errorLineNumbers.clear();
         typedExpressions.clear();
         typedStatements.clear();
         sourceMethodSymbols.clear();
@@ -117,13 +119,13 @@ public final class SemanticVisitor {
 
     private TypedAst.Program analyzeProgram(Ast.Program.Base source) {
         if (!(source instanceof Ast.Program.ProgramSingle)) {
-            error(1, "内部错误: 不支持的程序 AST 节点");
+            error(SourceSpan.line(1), "内部错误: 不支持的程序 AST 节点");
             return new TypedAst.Program("<error>", Collections.<TypedAst.Method>emptyList(),
                     source == null ? SourceSpan.UNKNOWN : source.getSourceSpan());
         }
         Ast.MainClass.Base mainBase = ((Ast.Program.ProgramSingle) source).getMainClass();
         if (!(mainBase instanceof Ast.MainClass.MainClassSingle)) {
-            error(1, "内部错误: 不支持的主类 AST 节点");
+            error(SourceSpan.line(1), "内部错误: 不支持的主类 AST 节点");
             return new TypedAst.Program("<error>", Collections.<TypedAst.Method>emptyList(),
                     source.getSourceSpan());
         }
@@ -153,7 +155,7 @@ public final class SemanticVisitor {
                     typeOf(method.getRetType()), parameterTypes, method.getSourceSpan());
             sourceMethodSymbols.put(method, symbol);
             if (methods.containsKey(method.getId())) {
-                error(method.getLineNum(), "重复定义的方法: " + method.getId());
+                error(method.getSourceSpan(), "重复定义的方法: " + method.getId());
             } else {
                 methods.put(method.getId(), symbol);
             }
@@ -163,15 +165,15 @@ public final class SemanticVisitor {
     private void validateMainMethod() {
         TypedAst.MethodSymbol main = methods.get("main");
         if (main == null) {
-            error(1, "程序必须定义 void main()");
+            error(SourceSpan.line(1), "程序必须定义 void main()");
             return;
         }
         if (main.getReturnType() != TypedAst.Type.VOID) {
-            error(main.getLineNumber(), "main 方法的返回类型必须是 void，实际声明为: "
+            error(main.getSourceSpan(), "main 方法的返回类型必须是 void，实际声明为: "
                     + main.getReturnType());
         }
         if (!main.getParameterTypes().isEmpty()) {
-            error(main.getLineNumber(), "main 方法不能声明参数，必须是 void main()");
+            error(main.getSourceSpan(), "main 方法不能声明参数，必须是 void main()");
         }
     }
 
@@ -199,7 +201,7 @@ public final class SemanticVisitor {
 
         if (!"main".equals(source.getId()) && currentReturnType != TypedAst.Type.VOID
                 && reachable) {
-            error(source.getLineNum(), "非 void 方法 '" + source.getId() + "' 不是所有路径都有 return");
+            error(source.getSourceSpan(), "非 void 方法 '" + source.getId() + "' 不是所有路径都有 return");
         }
 
         exitScope();
@@ -224,7 +226,7 @@ public final class SemanticVisitor {
                 kind, source.getSourceSpan());
         if (lookup(source.getId()) != null) {
             String noun = kind == TypedAst.Symbol.Kind.PARAMETER ? "参数 " : "变量 ";
-            error(source.getLineNum(), "重复的" + noun + source.getId());
+            error(source.getSourceSpan(), "重复的" + noun + source.getId());
         }
         // 即使重复也要写入当前作用域：否则后续对这个名字的每次引用都会级联报"未定义的变量"。
         variableScopes.peek().put(source.getId(), symbol);
@@ -265,12 +267,12 @@ public final class SemanticVisitor {
                     new TypedAst.Id(target, target.getType(), node.getId().getSourceSpan()));
             boolean valid = !target.getType().isError() && !expression.getType().isError();
             if (valid && (target.getType().isArray() || expression.getType().isArray())) {
-                error(node.getLineNum(), String.format("数组不支持整体赋值：不能将 %s 赋值给 %s",
+                error(expression.getSourceSpan(), String.format("数组不支持整体赋值：不能将 %s 赋值给 %s",
                         expression.getType(), target.getType()));
                 valid = false;
             }
             if (valid && !isAssignable(target.getType(), expression.getType())) {
-                error(node.getLineNum(), String.format("不能将 %s 类型的表达式赋值给 %s 类型的变量 '%s'",
+                error(expression.getSourceSpan(), String.format("不能将 %s 类型的表达式赋值给 %s 类型的变量 '%s'",
                         expression.getType(), target.getType(), target.getName()));
                 valid = false;
             }
@@ -280,6 +282,9 @@ public final class SemanticVisitor {
             typed = new TypedAst.Assign(target, expression, node.getSourceSpan());
         } else if (source instanceof Ast.Stmt.VarDecl) {
             Ast.Stmt.VarDecl node = (Ast.Stmt.VarDecl) source;
+            TypedAst.Expr length = node.length == null ? null : analyzeExpression(node.length);
+            if (length != null && !length.getType().isError() && length.getType() != TypedAst.Type.INT)
+                error(length.getSourceSpan(), "数组长度必须为 int");
             TypedAst.Declaration declaration =
                     declare(node.getDeclaration(), TypedAst.Symbol.Kind.LOCAL);
             if (!declaration.getType().isArray()) {
@@ -289,14 +294,14 @@ public final class SemanticVisitor {
                     ? null : analyzeExpression(node.getInitializer());
             if (initializer != null && !initializer.getType().isError()) {
                 if (!isAssignable(declaration.getType(), initializer.getType())) {
-                    error(node.getLineNum(), String.format(
+                    error(initializer.getSourceSpan(), String.format(
                             "不能用 %s 类型初始化 %s 类型的变量 '%s'",
                             initializer.getType(), declaration.getType(), declaration.getName()));
                 } else {
                     unassigned.remove(declaration.getSymbol());
                 }
             }
-            typed = new TypedAst.VarDecl(declaration, initializer, node.getSourceSpan());
+            typed = new TypedAst.VarDecl(declaration, initializer, length, node.getSourceSpan());
         } else if (source instanceof Ast.Stmt.Block) {
             Ast.Stmt.Block node = (Ast.Stmt.Block) source;
             enterScope();
@@ -347,12 +352,12 @@ public final class SemanticVisitor {
             Ast.Stmt.Return node = (Ast.Stmt.Return) source;
             TypedAst.Expr expression = node.getExpr() == null ? null : analyzeExpression(node.getExpr());
             if (expression == null && currentReturnType != TypedAst.Type.VOID) {
-                error(node.getLineNum(), "非 void 方法必须返回一个值");
+                error(node.getSourceSpan(), "非 void 方法必须返回一个值");
             } else if (expression != null && currentReturnType == TypedAst.Type.VOID) {
-                error(node.getLineNum(), "void 方法不能返回值");
+                error(expression.getSourceSpan(), "void 方法不能返回值");
             } else if (expression != null && !expression.getType().isError()
                     && !isAssignable(currentReturnType, expression.getType())) {
-                error(node.getLineNum(), String.format("返回值类型不匹配：期望 %s，实际 %s",
+                error(expression.getSourceSpan(), String.format("返回值类型不匹配：期望 %s，实际 %s",
                         currentReturnType, expression.getType()));
             }
             reachable = false;
@@ -363,14 +368,14 @@ public final class SemanticVisitor {
             typed = new TypedAst.PrintLine(source.getSourceSpan());
         } else if (source instanceof Ast.Stmt.Break) {
             if (loopDepth == 0) {
-                error(source.getLineNum(), "break语句必须包含在循环体中。");
+                error(source.getSourceSpan(), "break语句必须包含在循环体中。");
             }
             if (reachable && !loops.isEmpty()) loops.peek().exits.add(copyUnassigned());
             reachable = false;
             typed = new TypedAst.Break(source.getSourceSpan());
         } else if (source instanceof Ast.Stmt.Continue) {
             if (loopDepth == 0) {
-                error(source.getLineNum(), "continue语句必须包含在循环体中。");
+                error(source.getSourceSpan(), "continue语句必须包含在循环体中。");
             }
             if (reachable && !loops.isEmpty()) loops.peek().continues.add(copyUnassigned());
             reachable = false;
@@ -384,7 +389,7 @@ public final class SemanticVisitor {
         } else if (source instanceof Ast.Stmt.ArrayAssign) {
             typed = analyzeArrayAssign((Ast.Stmt.ArrayAssign) source);
         } else {
-            error(source.getLineNum(), "内部错误: 不支持的语句 AST 节点 " + source.getClass().getSimpleName());
+            error(source.getSourceSpan(), "内部错误: 不支持的语句 AST 节点 " + source.getClass().getSimpleName());
             typed = new TypedAst.Block(
                     Collections.<TypedAst.Stmt>emptyList(), source.getSourceSpan());
         }
@@ -393,13 +398,13 @@ public final class SemanticVisitor {
     }
 
     private TypedAst.Stmt analyzePrintf(Ast.Stmt.Printf source) {
-        ArrayList<Character> placeholders = printfPlaceholders(source.getFormat(), source.getLineNum());
+        ArrayList<Character> placeholders = printfPlaceholders(source.getFormat(), source.getSourceSpan());
         ArrayList<TypedAst.Expr> expressions = new ArrayList<TypedAst.Expr>();
         for (Ast.Expr.Base expression : source.getExprs()) {
             expressions.add(analyzeExpression(expression));
         }
         if (placeholders.size() != expressions.size()) {
-            error(source.getLineNum(), String.format(
+            error(source.getSourceSpan(), String.format(
                     "printf 参数个数不匹配：格式串需要 %d 个，实际 %d 个",
                     placeholders.size(), expressions.size()));
         }
@@ -410,13 +415,15 @@ public final class SemanticVisitor {
                 continue;
             }
             char placeholder = placeholders.get(i);
+            if (placeholder == 'c' && expression.getType() != TypedAst.Type.CHAR)
+                error(expression.getSourceSpan(), "%c 需要 char");
             if (placeholder == 'd' && expression.getType() != TypedAst.Type.INT) {
-                error(expression.getLineNum(), String.format(
+                error(expression.getSourceSpan(), String.format(
                         "printf 占位符 %%d 需要 int，实际为 %s", expression.getType()));
             }
             if (placeholder == 'f' && expression.getType() != TypedAst.Type.FLOAT
                     && expression.getType() != TypedAst.Type.DOUBLE) {
-                error(expression.getLineNum(), String.format(
+                error(expression.getSourceSpan(), String.format(
                         "printf 占位符 %%f 需要 float 或 double，实际为 %s", expression.getType()));
             }
         }
@@ -431,16 +438,16 @@ public final class SemanticVisitor {
                 source.getArrayName(), source.getSourceSpan(), "数组");
         TypedAst.Type elementType = array.getType().elementType();
         if (!array.getType().isError() && !array.getType().isArray()) {
-            error(source.getLineNum(), String.format("变量 '%s' 不是数组，实际类型为 %s",
+            error(source.getSourceSpan(), String.format("变量 '%s' 不是数组，实际类型为 %s",
                     array.getName(), array.getType()));
             elementType = TypedAst.Type.ERROR;
         }
         if (!index.getType().isError() && index.getType() != TypedAst.Type.INT) {
-            error(index.getLineNum(), "数组下标必须是 int，实际为 " + index.getType());
+            error(index.getSourceSpan(), "数组下标必须是 int，实际为 " + index.getType());
         }
         if (!elementType.isError() && !expression.getType().isError()
                 && !isAssignable(elementType, expression.getType())) {
-            error(source.getLineNum(), String.format("不能将 %s 类型的表达式赋值给 %s 数组元素",
+            error(expression.getSourceSpan(), String.format("不能将 %s 类型的表达式赋值给 %s 数组元素",
                     expression.getType(), elementType));
         }
         return new TypedAst.ArrayAssign(
@@ -465,7 +472,9 @@ public final class SemanticVisitor {
 
     private TypedAst.Expr analyzeExpressionCore(Ast.Expr.Base source) {
         TypedAst.Expr typed;
-        if (source instanceof Ast.Expr.IntLiteral) {
+        if (source instanceof Ast.Expr.CharLiteral) {
+            typed = new TypedAst.CharLiteral((char)((Ast.Expr.IntLiteral)source).getValue().intValue(), source.getSourceSpan());
+        } else if (source instanceof Ast.Expr.IntLiteral) {
             Ast.Expr.IntLiteral node = (Ast.Expr.IntLiteral) source;
             typed = new TypedAst.IntLiteral(
                     node.getValue(), node.getRawValue(), node.getSourceSpan());
@@ -490,7 +499,7 @@ public final class SemanticVisitor {
                     node.getId(), node.getSourceSpan(), "变量");
             TypedAst.Type type = symbol.getType();
             if (reachable && !type.isError() && unassigned.contains(symbol)) {
-                error(node.getLineNum(), String.format("变量 '%s' 在使用前未赋值", node.getId()));
+                error(node.getSourceSpan(), String.format("变量 '%s' 在使用前未赋值", node.getId()));
                 type = TypedAst.Type.ERROR;
             }
             typed = new TypedAst.Id(symbol, type, node.getSourceSpan());
@@ -508,7 +517,7 @@ public final class SemanticVisitor {
                     node.getArrayName(), node.getSourceSpan(), "数组");
             TypedAst.Type type = TypedAst.Type.INT;
             if (!array.getType().isError() && !array.getType().isArray()) {
-                error(node.getLineNum(), String.format("变量 '%s' 不是数组，实际类型为 %s",
+                error(node.getSourceSpan(), String.format("变量 '%s' 不是数组，实际类型为 %s",
                         array.getName(), array.getType()));
                 type = TypedAst.Type.ERROR;
             } else if (array.getType().isError()) {
@@ -520,16 +529,16 @@ public final class SemanticVisitor {
             TypedAst.Expr expression = analyzeExpression(node.getExpr());
             TypedAst.Type type = expression.getType();
             if (!type.isError() && !type.isNumeric()) {
-                error(node.getLineNum(), "一元负号不能用于类型 " + type);
+                error(expression.getSourceSpan(), "一元负号不能用于类型 " + type);
                 type = TypedAst.Type.ERROR;
             }
-            typed = new TypedAst.UnaryMinus(type, expression, node.getSourceSpan());
+            typed = new TypedAst.UnaryMinus(type == TypedAst.Type.CHAR ? TypedAst.Type.INT : type, expression, node.getSourceSpan());
         } else if (source instanceof Ast.Expr.Not) {
             Ast.Expr.Not node = (Ast.Expr.Not) source;
             TypedAst.Expr expression = analyzeExpression(node.getExpr());
             TypedAst.Type type = expression.getType();
             if (!type.isError() && type != TypedAst.Type.BOOL) {
-                error(node.getLineNum(), "! 运算符要求操作数是 bool，实际为 " + type);
+                error(expression.getSourceSpan(), "! 运算符要求操作数是 bool，实际为 " + type);
                 type = TypedAst.Type.ERROR;
             }
             typed = type.isError() ? new TypedAst.ErrorExpr(node.getSourceSpan())
@@ -542,8 +551,8 @@ public final class SemanticVisitor {
             TypedAst.Expr right = analyzeExpression(node.getRight());
             if (hasError(left, right)) {
                 typed = new TypedAst.ErrorExpr(node.getSourceSpan());
-            } else if (left.getType() != TypedAst.Type.INT || right.getType() != TypedAst.Type.INT) {
-                error(node.getLineNum(), String.format(
+            } else if (!isAssignable(TypedAst.Type.INT, left.getType()) || !isAssignable(TypedAst.Type.INT, right.getType())) {
+                error(node.getSourceSpan(), String.format(
                         "运算符 '%%' 只支持 int 操作数：左侧为 %s，右侧为 %s",
                         left.getType(), right.getType()));
                 typed = new TypedAst.ErrorExpr(node.getSourceSpan());
@@ -555,7 +564,7 @@ public final class SemanticVisitor {
         } else if (isComparison(source)) {
             typed = analyzeComparison((Ast.Expr.BinaryExpr) source);
         } else {
-            error(source.getLineNum(), "内部错误: 不支持的表达式 AST 节点 "
+            error(source.getSourceSpan(), "内部错误: 不支持的表达式 AST 节点 "
                     + source.getClass().getSimpleName());
             typed = new TypedAst.ErrorExpr(source.getSourceSpan());
         }
@@ -565,7 +574,7 @@ public final class SemanticVisitor {
 
     private boolean enterAnalysis(Ast.Node source, String construct) {
         if (analysisDepth >= MAX_ANALYSIS_DEPTH) {
-            error(source.getLineNum(), construct + "嵌套过深，最大允许 "
+            error(source.getSourceSpan(), construct + "嵌套过深，最大允许 "
                     + MAX_ANALYSIS_DEPTH + " 层");
             return false;
         }
@@ -585,7 +594,7 @@ public final class SemanticVisitor {
         }
         TypedAst.Type type = promoteNumeric(left.getType(), right.getType());
         if (type == null) {
-            error(source.getLineNum(), String.format(
+            error(source.getSourceSpan(), String.format(
                     "算术运算要求数值操作数：左侧为 %s，右侧为 %s",
                     left.getType(), right.getType()));
             return new TypedAst.ErrorExpr(source.getSourceSpan());
@@ -618,7 +627,7 @@ public final class SemanticVisitor {
         }
         if (left.getType() != TypedAst.Type.BOOL || right.getType() != TypedAst.Type.BOOL) {
             String operator = source instanceof Ast.Expr.And ? "&&" : "||";
-            error(source.getLineNum(), String.format(
+            error(source.getSourceSpan(), String.format(
                     "运算符 '%s' 要求左右操作数都是 bool：左侧为 %s，右侧为 %s",
                     operator, left.getType(), right.getType()));
             return new TypedAst.ErrorExpr(source.getSourceSpan());
@@ -640,7 +649,7 @@ public final class SemanticVisitor {
                 && right.getType() == TypedAst.Type.BOOL);
         if (!valid) {
             String op = comparisonOperator(source);
-            error(source.getLineNum(), String.format(
+            error(source.getSourceSpan(), String.format(
                     "比较运算符 '%s' %s：左侧为 %s，右侧为 %s", op,
                     equality ? "要求两侧均为数值或均为 bool" : "只支持数值操作数",
                     left.getType(), right.getType()));
@@ -670,12 +679,12 @@ public final class SemanticVisitor {
                 source.getArrayName(), source.getSourceSpan(), "数组");
         TypedAst.Type type = array.getType().elementType();
         if (!array.getType().isError() && !array.getType().isArray()) {
-            error(source.getLineNum(), String.format("变量 '%s' 不是数组，实际类型为 %s",
+            error(source.getSourceSpan(), String.format("变量 '%s' 不是数组，实际类型为 %s",
                     array.getName(), array.getType()));
             type = TypedAst.Type.ERROR;
         }
         if (!index.getType().isError() && index.getType() != TypedAst.Type.INT) {
-            error(index.getLineNum(), "数组下标必须是 int，实际为 " + index.getType());
+            error(index.getSourceSpan(), "数组下标必须是 int，实际为 " + index.getType());
             type = TypedAst.Type.ERROR;
         }
         if (index.getType().isError() || array.getType().isError()) {
@@ -686,7 +695,6 @@ public final class SemanticVisitor {
 
     private CallResolution analyzeCall(String name, List<Ast.Expr.Base> sourceArguments,
                                        SourceSpan sourceSpan, boolean expressionContext) {
-        int lineNumber = sourceSpan.getStartLine();
         ArrayList<TypedAst.Expr> arguments = new ArrayList<TypedAst.Expr>();
         for (Ast.Expr.Base sourceArgument : sourceArguments) {
             arguments.add(analyzeExpression(sourceArgument));
@@ -694,7 +702,7 @@ public final class SemanticVisitor {
         TypedAst.MethodSymbol method = methods.get(name);
         if (method == null && "readInt".equals(name)) method = TypedAst.MethodSymbol.READ_INT;
         if (method == null) {
-            error(lineNumber, "未定义的方法: " + name);
+            error(sourceSpan, "未定义的方法: " + name);
             method = new TypedAst.MethodSymbol(name, TypedAst.Type.ERROR,
                     Collections.<TypedAst.Type>emptyList(), sourceSpan);
             return new CallResolution(method, arguments, TypedAst.Type.ERROR);
@@ -702,7 +710,7 @@ public final class SemanticVisitor {
         boolean valid = true;
         if (arguments.size() != method.getParameterTypes().size()) {
             valid = false;
-            error(lineNumber, String.format("方法 '%s' 的参数个数不正确：期望 %d 个，实际 %d 个",
+            error(sourceSpan, String.format("方法 '%s' 的参数个数不正确：期望 %d 个，实际 %d 个",
                     name, method.getParameterTypes().size(), arguments.size()));
         }
         int checked = Math.min(arguments.size(), method.getParameterTypes().size());
@@ -713,14 +721,14 @@ public final class SemanticVisitor {
                 valid = false;
             } else if (!isAssignable(expected, actual)) {
                 valid = false;
-                error(lineNumber, String.format(
+                error(arguments.get(i).getSourceSpan(), String.format(
                         "方法 '%s' 的第 %d 个参数类型不匹配：期望 %s，实际 %s",
                         name, i + 1, expected, actual));
             }
         }
         if (expressionContext && method.getReturnType() == TypedAst.Type.VOID) {
             valid = false;
-            error(lineNumber, "void 方法 '" + name + "' 不能作为表达式使用");
+            error(sourceSpan, "void 方法 '" + name + "' 不能作为表达式使用");
         }
         return new CallResolution(method, arguments,
                 valid ? method.getReturnType() : TypedAst.Type.ERROR);
@@ -754,7 +762,7 @@ public final class SemanticVisitor {
         if (symbol != null) {
             return symbol;
         }
-        error(sourceSpan.getStartLine(), "未定义的" + noun + ": " + name);
+        error(sourceSpan, "未定义的" + noun + ": " + name);
         return new TypedAst.Symbol(name, TypedAst.Type.ERROR,
                 TypedAst.Symbol.Kind.LOCAL, sourceSpan);
     }
@@ -765,7 +773,7 @@ public final class SemanticVisitor {
 
     private void requireBooleanCondition(TypedAst.Expr condition, String statement) {
         if (!condition.getType().isError() && condition.getType() != TypedAst.Type.BOOL) {
-            error(condition.getLineNum(), statement + " 条件必须是 bool，实际为 " + condition.getType());
+            error(condition.getSourceSpan(), statement + " 条件必须是 bool，实际为 " + condition.getType());
         }
     }
 
@@ -774,6 +782,8 @@ public final class SemanticVisitor {
             return TypedAst.Type.ERROR;
         }
         switch (source.getKind()) {
+            case CHAR: return TypedAst.Type.CHAR;
+            case CHAR_ARRAY: return TypedAst.Type.array(TypedAst.Type.Kind.CHAR_ARRAY, ((Ast.Type.CharArray)source).getSize());
             case INT:
                 return TypedAst.Type.INT;
             case FLOAT:
@@ -810,6 +820,7 @@ public final class SemanticVisitor {
         if (target.getKind() == source.getKind()) {
             return true;
         }
+        if (source == TypedAst.Type.CHAR && target.isNumeric()) return true;
         return (target == TypedAst.Type.FLOAT && source == TypedAst.Type.INT)
                 || (target == TypedAst.Type.DOUBLE
                 && (source == TypedAst.Type.INT || source == TypedAst.Type.FLOAT));
@@ -884,33 +895,32 @@ public final class SemanticVisitor {
         final List<Set<TypedAst.Symbol>> continues = new ArrayList<Set<TypedAst.Symbol>>();
     }
 
-    private ArrayList<Character> printfPlaceholders(String format, int lineNumber) {
+    private ArrayList<Character> printfPlaceholders(String format, SourceSpan sourceSpan) {
         ArrayList<Character> placeholders = new ArrayList<Character>();
         for (int i = 0; i < format.length(); i++) {
             if (format.charAt(i) != '%') {
                 continue;
             }
             if (i + 1 >= format.length()) {
-                error(lineNumber, "printf 格式串中的 % 缺少占位符");
+                error(sourceSpan, "printf 格式串中的 % 缺少占位符");
                 break;
             }
             char placeholder = format.charAt(++i);
-            if (placeholder == 'd' || placeholder == 'f') {
+            if (placeholder == 'c' || placeholder == 'd' || placeholder == 'f') {
                 placeholders.add(placeholder);
             } else {
-                error(lineNumber, "printf 不支持占位符 %" + placeholder);
+                error(sourceSpan, "printf 不支持占位符 %" + placeholder);
             }
         }
         return placeholders;
     }
 
-    private void error(int lineNumber, String message) {
-        String diagnostic = "[语义分析] 行 " + lineNumber + ": " + message;
+    private void error(SourceSpan span, String message) {
+        String diagnostic = "[语义分析] 行 " + span.getStartLine() + ": " + message;
         if (!collectErrors) {
             throw new SemanticException(diagnostic);
         }
-        errors.add(diagnostic);
-        errorLineNumbers.add(lineNumber);
+        errors.add(new SemanticResult.Diagnostic(diagnostic, span));
     }
 
     private static final class CallResolution {

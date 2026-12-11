@@ -4,7 +4,7 @@ class Syntax : public QSyntaxHighlighter {
 public:
     using QSyntaxHighlighter::QSyntaxHighlighter;
     void highlightBlock(const QString& line) override {
-        static QRegularExpression pattern(R"rx((//.*)|("(?:\\.|[^"\\])*")|(\b(?:int|void|bool|double|class|float|return|if|else|while|for|true|false|break|continue)\b)|(\b\d+(\.\d+)?\b)|(\b\w+(?=\s*\()))rx");
+        static QRegularExpression pattern(R"rx((//.*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')|(\b(?:int|char|void|bool|double|class|float|return|if|else|while|for|true|false|break|continue)\b)|(\b\d+(\.\d+)?\b)|(\b\w+(?=\s*\()))rx");
         auto it=pattern.globalMatch(line);
         while(it.hasNext()){
             auto m=it.next();
@@ -13,6 +13,7 @@ public:
     }
 };
 class Editor : public QPlainTextEdit {
+    struct Breakpoint : QTextBlockUserData {};
     QWidget gutter;
 public:
     Editor():gutter(this){
@@ -21,15 +22,37 @@ public:
         new Syntax(document());
         connect(this,&QPlainTextEdit::updateRequest,this,[this]{gutter.update();});
     }
+    void toggleBreakpoint(QTextBlock block){
+        if(!block.isValid())return;
+        block.setUserData(block.userData()?nullptr:new Breakpoint);
+        gutter.update();
+    }
+    bool hasBreakpoint(int line) const{
+        return document()->findBlockByNumber(line-1).userData()!=nullptr;
+    }
     void resizeEvent(QResizeEvent* e) override {
         QPlainTextEdit::resizeEvent(e);gutter.setGeometry(0,0,42,height());
     }
     bool eventFilter(QObject* o,QEvent* e) override {
+        if(o==&gutter && e->type()==QEvent::MouseButtonPress){
+            auto mouse=static_cast<QMouseEvent*>(e);
+            if(mouse->button()!=Qt::LeftButton)return false;
+            for(auto block=firstVisibleBlock();block.isValid();block=block.next()){
+                auto rect=blockBoundingGeometry(block).translated(contentOffset());
+                if(rect.top()>mouse->position().y())break;
+                if(rect.bottom()>mouse->position().y()){toggleBreakpoint(block);break;}
+            }
+            return true;
+        }
         if(o==&gutter&&e->type()==QEvent::Paint){
             QPainter p(&gutter);p.fillRect(gutter.rect(),QColor("#edf1f7"));p.setPen(QColor("#435773"));
             for(auto b=firstVisibleBlock();b.isValid();b=b.next()){
                 int y=blockBoundingGeometry(b).translated(contentOffset()).top();
                 if(y>height())break;
+                if(b.userData()){
+                    p.setBrush(QColor("#c33940"));
+                    p.drawEllipse(QPoint(7,y+fontMetrics().height()/2),5,5);
+                }
                 p.drawText(0,y,32,fontMetrics().height(),Qt::AlignRight|Qt::AlignVCenter,QString::number(b.blockNumber()+1));
             }
             return true;

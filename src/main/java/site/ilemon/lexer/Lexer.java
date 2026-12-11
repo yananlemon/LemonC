@@ -39,6 +39,7 @@ public class Lexer {
         keywords.put("false", TokenKind.False);
         keywords.put("void", TokenKind.Void);
         keywords.put("String", TokenKind.StringType);
+        keywords.put("char", TokenKind.Char);
         keywords.put("int", TokenKind.Int);
         keywords.put("bool", TokenKind.Bool);
         keywords.put("float", TokenKind.Float);
@@ -214,7 +215,7 @@ public class Lexer {
     }
 
     private Token scanStringLiteral(int startLine, int startColumn) {
-        advance(); // opening quote
+        char delimiter = advance();
         StringBuilder value = new StringBuilder();
 
         while (position < source.length()) {
@@ -224,7 +225,11 @@ public class Lexer {
             }
 
             c = advance();
-            if (c == '"') {
+            if (c == delimiter) {
+                if (delimiter == '\'') {
+                    if (value.length() != 1) throw lexicalError("expected one UTF-16 character", startLine, startColumn);
+                    return token(TokenKind.CharLiteral, value.toString(), startLine, startColumn);
+                }
                 return token(TokenKind.StringLiteral, value.toString(), startLine, startColumn);
             }
 
@@ -238,6 +243,10 @@ public class Lexer {
                 }
                 advance();
                 switch (escaped) {
+                    case '\'':
+                        if (delimiter != '\'') throw lexicalError("unexpected escaped quote", line, column - 1);
+                        value.append('\'');
+                        break;
                     case 'n':
                         value.append('\n');
                         break;
@@ -513,7 +522,7 @@ public class Lexer {
         if (isIdentifierStart(first)) {
             return scanIdentifier(startLine, startColumn);
         }
-        if (first == '"') {
+        if (first == '"' || first == '\'') {
             return scanStringLiteral(startLine, startColumn);
         }
         if (isDecimalDigit(first) || (first == '.' && isDecimalDigit(peek(1)))) {

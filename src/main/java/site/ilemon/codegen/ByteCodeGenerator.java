@@ -670,7 +670,7 @@ public class ByteCodeGenerator implements Visitor {
         if( obj.exprType.getKind() == TypeKind.INT){
             this.iwriteln("getstatic java/lang/System/out Ljava/io/PrintStream;");
             this.iwriteln("swap");
-            this.iwriteln("invokevirtual java/io/PrintStream/print(I)V");
+            this.iwriteln("%c".equals(obj.v) ? "invokevirtual java/io/PrintStream/print(C)V" : "invokevirtual java/io/PrintStream/print(I)V");
         }
         else if( obj.exprType.getKind() == TypeKind.FLOAT){
             this.iwriteln("getstatic java/lang/System/out Ljava/io/PrintStream;");

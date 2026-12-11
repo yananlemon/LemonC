@@ -250,25 +250,19 @@ public class Parser {
 		Token idToken = consumeName("变量名", false);
 		String id = idToken.getLexeme();
 		int lineNumber = idToken.getLineNumber();
+		Ast.Expr.Base length = null;
 		boolean array = false;
 		if (look.getKind() == TokenKind.Lbracket) {
 			array = true;
 			match(TokenKind.Lbracket);
-			if (look.getKind() != TokenKind.Num) {
-				error("数组大小必须是整数");
-			}
-			int size;
-			try {
-				size = IntegerLiterals.parse(look.getLexeme());
-			} catch (NumberFormatException e) {
-				throw syntaxError(String.format(
-						"数组大小必须是整数，但得到: '%s'", look.getLexeme()));
-			}
-			if (size <= 0) {
-				error(String.format("数组大小必须为正整数，但得到: %d", size));
-			}
-			match(TokenKind.Num);
-			match(TokenKind.Rbracket);
+			length = parseExpr();
+            int size = -1;
+            if (length.getClass() == Ast.Expr.IntLiteral.class) {
+                size = ((Ast.Expr.IntLiteral) length).getValue();
+                if (size <= 0) error("数组大小必须为正整数");
+                length = null;
+            }
+            match(TokenKind.Rbracket);
 			Ast.Type.Base arrayType = createArrayType(type, size);
 			if (arrayType == null) {
 				error("不支持的数组基础类型");
@@ -291,11 +285,12 @@ public class Parser {
 
 		Ast.Declare.DeclareSingle declaration =
 				located(new Ast.Declare.DeclareSingle(type, id, lineNumber), declarationSpan);
-		return located(new Ast.Stmt.VarDecl(declaration, initializer), start);
+		return located(new Ast.Stmt.VarDecl(declaration, initializer, length), start);
 	}
 
 	// 根据基础类型创建对应的数组类型
 	private Ast.Type.Base createArrayType(Ast.Type.Base baseType, int size) {
+		if (baseType instanceof Ast.Type.Char) return new Ast.Type.CharArray(size);
 		if (baseType instanceof Ast.Type.Int) {
 			return new Ast.Type.IntArray(size);
 		} else if (baseType instanceof Ast.Type.Float) {
@@ -345,7 +340,7 @@ public class Parser {
 	 * 判断当前 token 是否为类型关键字
 	 */
 	private boolean isTypeToken(TokenKind kind) {
-		return kind == TokenKind.Int || kind == TokenKind.Float
+		return kind == TokenKind.Char || kind == TokenKind.Int || kind == TokenKind.Float
 				|| kind == TokenKind.Double || kind == TokenKind.Bool;
 	}
 
@@ -353,7 +348,10 @@ public class Parser {
 	private Ast.Type.Base parseType() {
 		Token token = look;
 		Ast.Type.Base type;
-		if( look.getKind() == TokenKind.Int ){
+		if (look.getKind() == TokenKind.Char) {
+			move();
+			type = new Ast.Type.Char();
+		} else if( look.getKind() == TokenKind.Int ){
 			move();
 			type = new Ast.Type.Int();
 		}
@@ -933,7 +931,11 @@ public class Parser {
 			Ast.Expr.Base operand = parseFactor();
 			return located(new Ast.Expr.UnaryMinus(operand, lineNumber),
 					SourceSpan.covering(start.getSourceSpan(), operand.getSourceSpan()));
-		}else if(look.getKind()== Num){
+		}else if(look.getKind()==TokenKind.CharLiteral){
+            Token token = look;
+            move();
+            return located(new Ast.Expr.CharLiteral(token.getLexeme().charAt(0), token.getLineNumber()), token.getSourceSpan());
+        }else if(look.getKind()== Num){
 			Token token = look;
 			expr = located(new Ast.Expr.IntLiteral(
 					token.getLexeme(), token.getLineNumber()), token.getSourceSpan());

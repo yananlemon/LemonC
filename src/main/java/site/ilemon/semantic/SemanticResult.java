@@ -1,6 +1,7 @@
 package site.ilemon.semantic;
 
 import site.ilemon.ast.Ast;
+import site.ilemon.source.SourceSpan;
 import site.ilemon.typedast.TypedAst;
 
 import java.util.ArrayList;
@@ -11,19 +12,25 @@ import java.util.Objects;
 /** Result of the source-AST to Typed-AST semantic boundary. */
 public final class SemanticResult {
     private final TypedAst.Program program;
-    private final ArrayList<String> diagnostics;
-    private final ArrayList<Integer> diagnosticLines;
+    public static final class Diagnostic {
+        public final String message;
+        public final SourceSpan span;
+
+        Diagnostic(String message, SourceSpan span) {
+            this.message = message;
+            this.span = span;
+        }
+    }
+
+    private final List<Diagnostic> diagnostics;
     private final IdentityHashMap<Ast.Expr.Base, TypedAst.Expr> expressions;
     private final IdentityHashMap<Ast.Stmt.Base, TypedAst.Stmt> statements;
 
-    SemanticResult(TypedAst.Program program, List<String> diagnostics, List<Integer> diagnosticLines,
+    SemanticResult(TypedAst.Program program, List<Diagnostic> diagnostics,
                    IdentityHashMap<Ast.Expr.Base, TypedAst.Expr> expressions,
                    IdentityHashMap<Ast.Stmt.Base, TypedAst.Stmt> statements) {
         this.program = Objects.requireNonNull(program, "program");
-        this.diagnostics = new ArrayList<String>(
-                Objects.requireNonNull(diagnostics, "diagnostics"));
-        this.diagnosticLines = new ArrayList<Integer>(
-                Objects.requireNonNull(diagnosticLines, "diagnosticLines"));
+        this.diagnostics = java.util.Collections.unmodifiableList(new ArrayList<Diagnostic>(diagnostics));
         this.expressions = new IdentityHashMap<Ast.Expr.Base, TypedAst.Expr>(
                 Objects.requireNonNull(expressions, "expressions"));
         this.statements = new IdentityHashMap<Ast.Stmt.Base, TypedAst.Stmt>(
@@ -38,12 +45,18 @@ public final class SemanticResult {
         return program;
     }
 
+    public List<Diagnostic> getLocatedDiagnostics() { return diagnostics; }
+
     public ArrayList<String> getDiagnostics() {
-        return new ArrayList<String>(diagnostics);
+        ArrayList<String> messages = new ArrayList<String>();
+        for (Diagnostic diagnostic : diagnostics) messages.add(diagnostic.message);
+        return messages;
     }
 
     public ArrayList<Integer> getDiagnosticLines() {
-        return new ArrayList<Integer>(diagnosticLines);
+        ArrayList<Integer> lines = new ArrayList<Integer>();
+        for (Diagnostic diagnostic : diagnostics) lines.add(diagnostic.span.getStartLine());
+        return lines;
     }
 
     public TypedAst.Expr getTypedExpression(Ast.Expr.Base source) {

@@ -155,11 +155,11 @@ public final class AstToIrTranslator {
             TypedAst.VarDecl node = (TypedAst.VarDecl) statement;
             IrValue target = getVariable(node.getDeclaration().getSymbol());
             int size = node.getDeclaration().getType().getArraySize();
-            if (size > 0) {
+            if (size > 0 || node.length != null) {
                 IrInstruction allocation = new IrInstruction(IrOpcode.NEW_ARR);
                 allocation.setType(toIrType(node.getDeclaration().getType()));
                 allocation.setResult(target);
-                allocation.addOperand(IrValue.constInt(size));
+                allocation.addOperand(node.length == null ? IrValue.constInt(size) : translateExpression(node.length));
                 emit(allocation);
             }
             if (node.getInitializer() != null) {
@@ -216,11 +216,11 @@ public final class AstToIrTranslator {
             emitPrintString(literal.toString());
             literal.setLength(0);
             char placeholder = format.charAt(++i);
-            if (placeholder != 'd' && placeholder != 'f') {
+            if (placeholder != 'c' && placeholder != 'd' && placeholder != 'f') {
                 throw new CompilerException("Invalid placeholder reached IR translation: %" + placeholder);
             }
             IrValue value = translateExpression(source.getExpressions().get(argumentIndex++));
-            IrInstruction print = new IrInstruction(IrOpcode.PRINT);
+            IrInstruction print = new IrInstruction(placeholder == 'c' ? IrOpcode.PRINT_CHAR : IrOpcode.PRINT);
             print.setType(value.getType());
             print.addOperand(value);
             emit(print);
@@ -350,6 +350,7 @@ public final class AstToIrTranslator {
     }
 
     private IrValue translateExpressionInternal(TypedAst.Expr expression) {
+        if (expression instanceof TypedAst.CharLiteral) return IrValue.constInt(((TypedAst.CharLiteral)expression).value);
         if (expression instanceof TypedAst.IntLiteral) {
             return IrValue.constInt(((TypedAst.IntLiteral) expression).getValue());
         }
@@ -603,6 +604,8 @@ public final class AstToIrTranslator {
             case BOOL: return IrType.BOOL;
             case STRING: return IrType.STRING;
             case VOID: return IrType.VOID;
+            case CHAR: return IrType.INT;
+            case CHAR_ARRAY:
             case INT_ARRAY: return IrType.INT_ARRAY;
             case FLOAT_ARRAY: return IrType.FLOAT_ARRAY;
             case DOUBLE_ARRAY: return IrType.DOUBLE_ARRAY;

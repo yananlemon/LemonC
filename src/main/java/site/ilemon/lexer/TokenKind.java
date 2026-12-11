@@ -9,6 +9,7 @@ public enum TokenKind {
     Class,
     Main,
     Void,
+    Char, CharLiteral,
     StringType,
     Int,
     Float,

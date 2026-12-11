@@ -121,7 +121,12 @@ public class Ast {
             public Ast.Declare.DeclareSingle getDeclaration() { return this.declaration; }
             public Ast.Expr.Base getInitializer() { return this.initializer; }
 
+            public final Ast.Expr.Base length;
             public VarDecl(Ast.Declare.DeclareSingle declaration, Ast.Expr.Base initializer) {
+                this(declaration, initializer, null);
+            }
+            public VarDecl(Ast.Declare.DeclareSingle declaration, Ast.Expr.Base initializer, Ast.Expr.Base length) {
+                this.length = length;
                 this.declaration = declaration;
                 this.initializer = initializer;
                 this.setLineNum(declaration.getLineNum());
@@ -330,7 +335,7 @@ public class Ast {
          * 类型枚举，用于类型安全的比较（替代 toString().equals() 方式）
          */
         public enum TypeKind {
-            INT, FLOAT, DOUBLE, BOOL, STRING, VOID,
+            CHAR, CHAR_ARRAY, INT, FLOAT, DOUBLE, BOOL, STRING, VOID,
             INT_ARRAY, FLOAT_ARRAY, DOUBLE_ARRAY, BOOL_ARRAY
         }
 
@@ -350,6 +355,15 @@ public class Ast {
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
             }
+        }
+        public static class Char extends Int {
+            @Override public TypeKind getKind() { return TypeKind.CHAR; }
+            @Override public String toString() { return "@char"; }
+        }
+        public static class CharArray extends IntArray {
+            public CharArray(int size) { super(size); }
+            @Override public TypeKind getKind() { return TypeKind.CHAR_ARRAY; }
+            @Override public String toString() { return "@char[]"; }
         }
         public static class Int extends Base {
             @Override
@@ -689,6 +703,9 @@ public class Ast {
             }
         }
 
+        public static class CharLiteral extends IntLiteral {
+            public CharLiteral(char value, int line) { super((int)value, line); }
+        }
         public static class IntLiteral extends Base {
             private final Integer value;
             private String rawValue;

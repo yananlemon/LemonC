@@ -42,6 +42,14 @@ public class IrToJvmTranslator {
     }
 
     private Ast.Method.MethodSingle translateFunction(IrFunction function) {
+        int parameterSlots = 0;
+        for (IrType type : function.getParameterTypes()) {
+            parameterSlots += localSlots(type);
+        }
+        if (parameterSlots > 255) {
+            throw new CompilerException("JVM method " + function.getName() + " requires "
+                    + parameterSlots + " parameter slots (maximum 255)");
+        }
         this.currentFunction = function;
         this.localSlots = allocateLocalSlots(function);
         this.labels = new HashMap<String, Label>();
@@ -171,9 +179,10 @@ public class IrToJvmTranslator {
                 emit(new Ast.Stmt.Arraylength());
                 storeVReg(instruction.getResult());
                 break;
+            case PRINT_CHAR:
             case PRINT:
                 loadValue(instruction.getOperands().get(0));
-                emit(new Ast.Stmt.Printf(printType(typeOf(instruction.getOperands().get(0))), null));
+                emit(new Ast.Stmt.Printf(printType(typeOf(instruction.getOperands().get(0))), instruction.getOpcode() == IrOpcode.PRINT_CHAR ? "%c" : null));
                 break;
             case PRINT_NL:
                 emit(new Ast.Stmt.Ldc("\"\\n\""));
