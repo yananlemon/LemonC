@@ -87,7 +87,21 @@ public enum Opcode {
     I2D(29, "I2d", 2),
     F2D(30, "F2d", 2),
     READ_INT(31, "ReadInt", 1),
-    PRINT_CHAR(32, "PrintChar", 1);
+    PRINT_CHAR(32, "PrintChar", 1),
+    MATRIX_SIZE(40, "MatrixSize", 3),
+    ARR_INDEX(42, "ArrayIndex", 3),
+    MATRIX_INDEX(41, "MatrixIndex", 5),
+    READ_DOUBLE(33, "ReadDouble", 1),
+    READ_CHAR(34, "ReadChar", 1),
+    READ_LINE(35, "ReadLine", 1),
+    STR_CAT(36, "StrCat", 3),
+    STR_EQ(37, "StrEq", 3),
+    STR_LEN(38, "StrLen", 2),
+    STR_AT(39, "StrAt", 3),
+    READ_TEXT(43, "ReadText", 2),
+    STR_SLICE(44, "StrSlice", 4),
+    IS_LETTER(45, "IsLetter", 2),
+    IS_DIGIT(46, "IsDigit", 2);
 
     /** 操作码编号 */
     private final int code;

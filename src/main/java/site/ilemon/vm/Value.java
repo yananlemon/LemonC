@@ -49,6 +49,7 @@ public class Value {
     public int arrayRef;       // 堆中的数组 ID
     public int instrIndex;     // 指令流中的位置
     public int funcIndex;      // 函数表中的索引
+    public int callStep; // Stable identity when recursive invocations reuse the same stack slots.
     public int oldFrameIndex;  // 旧的栈帧索引（用于 Ret 时恢复）
 
     // ---- 操作数寻址标记 ----
@@ -213,6 +214,7 @@ public class Value {
         this.arrayRef = source.arrayRef;
         this.instrIndex = source.instrIndex;
         this.funcIndex = source.funcIndex;
+        this.callStep = source.callStep;
         this.oldFrameIndex = source.oldFrameIndex;
         this.isStackRef = source.isStackRef;
         this.isRetValRef = source.isRetValRef;

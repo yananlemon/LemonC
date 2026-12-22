@@ -13,10 +13,10 @@ public class ByteCodeGenerator implements Visitor {
     private String currClassId;
     private boolean usesInput;
 
-    private void emitInputRuntime() {
-        String runtime = "site/ilemon/runtime/LemonInput";
+    private void installRuntime(Class<?> helper) {
+        String runtime = helper.getName().replace('.', '/');
         java.nio.file.Path target = outputDir.toPath().resolve(runtime + ".class");
-        try (java.io.InputStream bytes = site.ilemon.runtime.LemonInput.class.getResourceAsStream("LemonInput.class")) {
+        try (java.io.InputStream bytes = helper.getResourceAsStream(helper.getSimpleName() + ".class")) {
             java.nio.file.Files.createDirectories(target.getParent());
             java.nio.file.Path staged = java.nio.file.Files.createTempFile(target.getParent(), "input-", ".tmp");
             try {
@@ -24,13 +24,25 @@ public class ByteCodeGenerator implements Visitor {
                 java.nio.file.Files.move(staged, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             } finally { java.nio.file.Files.deleteIfExists(staged); }
         } catch (IOException ex) { throw new CompilerException("Cannot install Lemon input runtime: " + ex.getMessage()); }
+    }
+
+    private void emitInputRuntime() {
+        String runtime = "site/ilemon/runtime/LemonInput";
+        installRuntime(site.ilemon.runtime.LemonInput.class);
         writeln(".field private static $input L" + runtime + ";");
-        writeln(".method private static $lemonReadInt(II)I");
+        emitReader(runtime, "Int", "I", "ireturn");
+        emitReader(runtime, "Double", "D", "dreturn");
+        emitReader(runtime, "Line", "Ljava/lang/String;", "areturn");
+        emitReader(runtime, "Char", "I", "ireturn");
+    }
+
+    private void emitReader(String runtime, String kind, String descriptor, String result) {
+        writeln(".method private static $lemonRead" + kind + "(II)" + descriptor);
         writeln(".limit stack 3"); writeln(".limit locals 2");
         iwriteln("getstatic " + currClassId + "/$input L" + runtime + ";");
         iwriteln("iload 0"); iwriteln("iload 1");
-        iwriteln("invokevirtual " + runtime + "/readInt(II)I");
-        iwriteln("ireturn"); writeln(".end method");
+        iwriteln("invokevirtual " + runtime + "/read" + kind + "(II)" + descriptor);
+        iwriteln(result); writeln(".end method");
     }
 
     private java.io.BufferedWriter writer;
@@ -59,6 +71,19 @@ public class ByteCodeGenerator implements Visitor {
         return new java.io.File(this.outputDir, classId + ".class");
     }
 
+    private int outputLine = 1;
+    private final java.util.Map<Integer,site.ilemon.source.SourceSpan> sourceLines = new java.util.LinkedHashMap<>();
+    public java.util.Map<Integer,site.ilemon.source.SourceSpan> getSourceLines() {
+        return java.util.Collections.unmodifiableMap(sourceLines);
+    }
+
+    private void emitMapped(Ast.Stmt.T stmt) {
+        int first = outputLine;
+        visit(stmt);
+        if (stmt.origin.isKnown())
+            for (int i=first; i<outputLine; i++) sourceLines.put(i, stmt.origin);
+    }
+
     private void writeln(String s)
     {
         write(s + "\n");
@@ -69,6 +94,7 @@ public class ByteCodeGenerator implements Visitor {
         try
         {
             this.writer.write(s);
+            for (int i=0; i<s.length(); ++i) if (s.charAt(i)=='\n') ++outputLine;
         } catch (IOException e)
         {
             throw new CompilerException("IO Exception writing to file: " + e.getMessage());
@@ -88,6 +114,7 @@ public class ByteCodeGenerator implements Visitor {
 
     @Override
     public void visit(Ast.MainClass.MainClassSingle mainClassSingle) {
+        sourceLines.clear(); outputLine = 1;
         this.currClassId = mainClassSingle.id;
         try {
             if (!this.outputDir.exists() && !this.outputDir.mkdirs()) {
@@ -112,9 +139,20 @@ public class ByteCodeGenerator implements Visitor {
             this.writeln(".class public " + mainClassSingle.id);
             this.writeln(".super java/lang/Object");
             usesInput = false;
+            boolean matrix = false, records = false, files = false;
             for (Ast.Method.MethodSingle method : mainClassSingle.methods)
                 for (Ast.Stmt.T stmt : method.stms)
-                    if (stmt instanceof Ast.Stmt.Invokestatic && "$lemonReadInt".equals(((Ast.Stmt.Invokestatic)stmt).name)) usesInput = true;
+                    if (stmt instanceof Ast.Stmt.Newarray && ((Ast.Stmt.Newarray)stmt).elementType instanceof Ast.Type.Str)
+                        records = true;
+                    else if (stmt instanceof Ast.Stmt.Invokestatic) {
+                        String name = ((Ast.Stmt.Invokestatic)stmt).name;
+                        usesInput |= name.startsWith("$lemonRead");
+                        files |= "$READ_TEXT".equals(name);
+                        matrix |= name.startsWith("$MATRIX_") || "$ARR_INDEX".equals(name);
+                    }
+            if (files) installRuntime(site.ilemon.runtime.LemonFiles.class);
+            if (records) installRuntime(site.ilemon.runtime.LemonRecords.class);
+            if (matrix) installRuntime(site.ilemon.runtime.LemonMatrix.class);
             if (usesInput) emitInputRuntime();
             for( int i = 0; i < mainClassSingle.methods.size(); i++ ){
                 this.visit(mainClassSingle.methods.get(i));
@@ -405,6 +443,7 @@ public class ByteCodeGenerator implements Visitor {
                 return "[F";
             case DOUBLE_ARRAY:
                 return "[D";
+            case STRING_ARRAY: return "[Ljava/lang/String;";
             case BOOL_ARRAY:
                 return "[Z";
             default:
@@ -436,7 +475,7 @@ public class ByteCodeGenerator implements Visitor {
                 iwriteln("putstatic " + currClassId + "/$input Lsite/ilemon/runtime/LemonInput;");
             }
             for (int i = 0; i < methodSingle.stms.size(); i++) {
-                this.visit(methodSingle.stms.get(i));
+                emitMapped(methodSingle.stms.get(i));
             }
             this.writeln("return");
         } else {
@@ -451,7 +490,7 @@ public class ByteCodeGenerator implements Visitor {
             this.writeln(".limit stack " + stackLimit);
             this.writeln(".limit locals " + localsLimit);
             for (int i = 0; i < methodSingle.stms.size(); i++) {
-                this.visit(methodSingle.stms.get(i));
+                emitMapped(methodSingle.stms.get(i));
             }
             if (methodSingle.retType != null && methodSingle.retType.getKind() == TypeKind.VOID) {
                 this.writeln("return");
@@ -613,6 +652,19 @@ public class ByteCodeGenerator implements Visitor {
 
     @Override
     public void visit(Ast.Stmt.Invokestatic s) {
+        switch (s.name) {
+            case "$ARR_INDEX": iwriteln("invokestatic site/ilemon/runtime/LemonMatrix/checkedIndex(II)I"); return;
+                case "$MATRIX_SIZE": iwriteln("invokestatic site/ilemon/runtime/LemonMatrix/size(II)I"); return;
+            case "$MATRIX_INDEX": iwriteln("invokestatic site/ilemon/runtime/LemonMatrix/index(IIII)I"); return;
+            case "$STR_CAT": iwriteln("invokevirtual java/lang/String/concat(Ljava/lang/String;)Ljava/lang/String;"); return;
+            case "$STR_EQ": iwriteln("invokevirtual java/lang/String/equals(Ljava/lang/Object;)Z"); return;
+            case "$READ_TEXT": iwriteln("invokestatic site/ilemon/runtime/LemonFiles/readText(Ljava/lang/String;)Ljava/lang/String;"); return;
+            case "$STR_SLICE": iwriteln("invokevirtual java/lang/String/substring(II)Ljava/lang/String;"); return;
+            case "$IS_LETTER": iwriteln("invokestatic java/lang/Character/isLetter(C)Z"); return;
+            case "$IS_DIGIT": iwriteln("invokestatic java/lang/Character/isDigit(C)Z"); return;
+            case "$STR_AT": iwriteln("invokevirtual java/lang/String/charAt(I)C"); return;
+            case "$STR_LEN": iwriteln("invokevirtual java/lang/String/length()I"); return;
+        }
         this.write("    invokestatic " + currClassId + "/" + s.name + "(");
         for( int i = 0; i< s.at.size(); i++){
             this.write(typeDescriptor(s.at.get(i)));
@@ -808,6 +860,10 @@ public class ByteCodeGenerator implements Visitor {
 
     public void visit(Ast.Stmt.Newarray s) {
         String type;
+        if (s.elementType instanceof Ast.Type.Str) {
+            this.iwriteln("invokestatic site/ilemon/runtime/LemonRecords/strings(I)[Ljava/lang/String;");
+            return;
+        }
         if (s.elementType instanceof Ast.Type.Int) {
             type = "int";
         } else if (s.elementType instanceof Ast.Type.Float) {
@@ -823,11 +879,11 @@ public class ByteCodeGenerator implements Visitor {
     }
 
     public void visit(Ast.Stmt.Iaload s) {
-        this.iwriteln("iaload");
+        this.iwriteln(s.reference ? "aaload" : "iaload");
     }
 
     public void visit(Ast.Stmt.Iastore s) {
-        this.iwriteln("iastore");
+        this.iwriteln(s.reference ? "aastore" : "iastore");
     }
 
     public void visit(Ast.Stmt.Faload s) {

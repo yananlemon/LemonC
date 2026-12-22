@@ -1,0 +1,14 @@
+class Greeting {
+    String greet(String name) {
+        return "Hello " + name;
+    }
+    void main() {
+        String name = readLine();
+        double score = readDouble();
+        char grade = readChar();
+        String message = greet(name);
+        if (name != "" && message == "Hello " + name) {
+            printf("%s %d %c %f %c", message, name.length, name[0], score, grade);
+        }
+    }
+}

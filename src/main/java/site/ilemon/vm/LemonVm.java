@@ -36,6 +36,12 @@ public class LemonVm {
     private long instructionLimit = DEFAULT_INSTRUCTION_LIMIT;
 
     private final site.ilemon.runtime.LemonInput input;
+    private java.util.function.Function<String, String> textReader;
+
+    public void setTextReader(java.util.function.Function<String, String> reader) {
+        textReader = reader;
+    }
+
     public String lastRead() { return input.lastRead(); }
 
     public LemonVm(Script script) { this(script, System.in); }
@@ -166,7 +172,14 @@ public class LemonVm {
         }
     }
 
+    private int accessIndex = -1, accessRef;
+    private boolean accessWrite;
+    public int getAccessIndex() { return accessIndex; }
+    public int getAccessRef() { return accessRef; }
+    public boolean isAccessWrite() { return accessWrite; }
+
     private void stepSingleInstruction() {
+        accessIndex = -1;
         int pcBefore = script.getPc();
         Instruction instr = script.getCurrentInstr();
 
@@ -264,10 +277,77 @@ public class LemonVm {
                 executePrint(instr);
                 if (outputListener != null) outputListener.accept(output.substring(previousLength));
                 break;
+            case ARR_INDEX:
+            case MATRIX_SIZE:
+            case MATRIX_INDEX: {
+                int a = resolveSourceValue(instr.getOperand(1)).intValue;
+                int b = resolveSourceValue(instr.getOperand(2)).intValue;
+                try {
+                    int pos = instr.getOpcode() == Opcode.ARR_INDEX
+                        ? site.ilemon.runtime.LemonMatrix.checkedIndex(a, b)
+                        : instr.getOpcode() == Opcode.MATRIX_SIZE
+                        ? site.ilemon.runtime.LemonMatrix.size(a, b)
+                        : site.ilemon.runtime.LemonMatrix.index(a, b, resolveSourceValue(instr.getOperand(3)).intValue,
+                                resolveSourceValue(instr.getOperand(4)).intValue);
+                    resolveDestAndSet(instr.getOperand(0), Value.ofInt(pos));
+                } catch (IllegalArgumentException ex) { throw new VmException(ex.getMessage()); }
+                break;
+            }
+            case READ_TEXT: {
+                if (textReader == null) throw new VmException("No file reader configured");
+                String path = resolveSourceValue(instr.getOperand(1)).stringValue;
+                try {
+                    resolveDestAndSet(instr.getOperand(0), Value.ofString(textReader.apply(path)));
+                } catch (IllegalArgumentException ex) { throw new VmException(ex.getMessage()); }
+                break;
+            }
+            case IS_LETTER:
+            case IS_DIGIT: {
+                char c = (char)resolveSourceValue(instr.getOperand(1)).intValue;
+                boolean match = instr.getOpcode() == Opcode.IS_LETTER ? Character.isLetter(c) : Character.isDigit(c);
+                resolveDestAndSet(instr.getOperand(0), Value.ofInt(match ? 1 : 0));
+                break;
+            }
+            case STR_SLICE:
+            case STR_CAT:
+            case STR_EQ:
+            case STR_LEN:
+            case STR_AT:
+            {
+                String text = resolveSourceValue(instr.getOperand(1)).stringValue;
+                Value result;
+                switch (instr.getOpcode()) {
+                    case STR_SLICE:
+                        int start = resolveSourceValue(instr.getOperand(2)).intValue;
+                        int end = resolveSourceValue(instr.getOperand(3)).intValue;
+                        if (start < 0 || end < start || end > text.length()) throw new VmException("Invalid substring range");
+                        result = Value.ofString(text.substring(start, end));
+                        break;
+                    case STR_LEN: result = Value.ofInt(text.length()); break;
+                    case STR_CAT: result = Value.ofString(text.concat(resolveSourceValue(instr.getOperand(2)).stringValue)); break;
+                    case STR_EQ: result = Value.ofInt(text.equals(resolveSourceValue(instr.getOperand(2)).stringValue) ? 1 : 0); break;
+                    default:
+                        int i = resolveSourceValue(instr.getOperand(2)).intValue;
+                        if (i < 0 || i >= text.length()) throw new VmException("字符串下标越界: index=" + i + ", length=" + text.length());
+                        result = Value.ofInt(text.charAt(i));
+                }
+                resolveDestAndSet(instr.getOperand(0), result);
+                break;
+            }
+            case READ_DOUBLE:
+            case READ_CHAR:
+            case READ_LINE:
             case READ_INT:
                 try {
-                    resolveDestAndSet(instr.getOperand(0), Value.ofInt(input.readInt(
-                            instr.getSourceSpan().getStartLine(), instr.getSourceSpan().getStartColumn())));
+                    int line = instr.getSourceSpan().getStartLine(), column = instr.getSourceSpan().getStartColumn();
+                    Value value;
+                    switch (instr.getOpcode()) {
+                        case READ_DOUBLE: value = Value.ofDouble(input.readDouble(line, column)); break;
+                        case READ_CHAR: value = Value.ofInt(input.readChar(line, column)); break;
+                        case READ_LINE: value = Value.ofString(input.readLine(line, column)); break;
+                        default: value = Value.ofInt(input.readInt(line, column));
+                    }
+                    resolveDestAndSet(instr.getOperand(0), value);
                 } catch (IllegalArgumentException ex) { throw new VmException(ex.getMessage()); }
                 break;
             case PRINT_NL:
@@ -610,6 +690,7 @@ public class LemonVm {
 
         // 在栈帧顶部写入 FrameMarker
         Value marker = Value.ofStackFrameMarker(funcIndex, oldFrameIndex);
+        marker.callStep = (int) instructionCount;
         script.getStack().setValue(
                 script.getStack().getFrameIndex(), marker);
 
@@ -690,6 +771,7 @@ public class LemonVm {
         int ref = resolveSourceValue(arrOp).arrayRef;
         int index = resolveSourceValue(indexOp).coerceToInt();
         Value element = script.getHeap().load(ref, index);
+        accessRef = ref; accessIndex = index; accessWrite = false;
         resolveDestAndSet(destOp, element);
     }
 
@@ -702,6 +784,7 @@ public class LemonVm {
         int index = resolveSourceValue(indexOp).coerceToInt();
         Value val = resolveSourceValue(sourceOp);
         script.getHeap().store(ref, index, val);
+        accessRef = ref; accessIndex = index; accessWrite = true;
     }
 
     private void executeArrLen(Instruction instr) {
@@ -726,6 +809,7 @@ public class LemonVm {
         if ("DOUBLE_ARRAY".equals(typeName) || "DOUBLE".equals(typeName)) {
             return Value.Type.DOUBLE;
         }
+        if ("STRING_ARRAY".equals(typeName)) return Value.Type.STRING;
         if ("BOOL_ARRAY".equals(typeName) || "BOOL".equals(typeName)) {
             return Value.Type.BOOL;
         }

@@ -646,6 +646,12 @@ end
 8. `ReliabilityCanary.lemon`：综合端到端回归。
 
 
+### 字符串与混合输入
+
+`String` 可以作为局部变量、形参及返回值。使用 `+` 拼接两个字符串，使用 `==` 或 `!=` 比较内容。字符串变量的 `.length` 和只读下标按 UTF-16 代码单元计算。格式串用 `%s` 输出字符串，`%c` 输出字符。
+
+[Greeting.lemon](../studio-native/Greeting.lemon) 使用 `readLine()` 读取带空格的姓名，`readDouble()` 读取有限小数，`readChar()` 读取一个非空白字符。输入两行 `Andy Lee` 和 `98.5 A`，两个后端均输出 `Hello Andy Lee 8 A 98.5 A`。空行和混合读取规则见[文法说明](../document/LemonC文法规则.md)。
+
 ### 标准输入 readInt()
 
 内置函数 `readInt()` 每次消费一个有符号十进制 32 位整数。ASCII 空格、制表符、回车、换行和换页均可作为分隔符。可带前导零和正负号。空输入、无效整数和溢出会在调用处产生运行时错误。用户声明的同名函数优先。读取按求值顺序执行，短路跳过的分支不消费输入。
@@ -669,3 +675,13 @@ class Letters {
 ```
 
 长度表达式在每次执行声明时求值一次。运行时长度为零得到空数组，负数触发运行时错误。已有固定大小数组和数组形参可继续使用。
+
+### 二维数组与实时调试
+
+[Matrix.lemon](../studio-native/Matrix.lemon) 声明两行三列矩阵，将其传给 `sum(int a[][])`。元素跨行读写后，程序输出 `2 x 3 = 18`。支持 int、float、double、char、bool 五种元素类型。尺寸和下标规则详见[文法](../document/LemonC文法规则.md)。
+
+桌面端支持 F6 入口暂停，F9 切换断点，F5 运行到断点。详见[调试操作与历史窗口](../studio-native/README.md)。
+
+### 结构体与共享传参
+
+[Students.lemon](../studio-native/Students.lemon) 声明 Student，包含 String、int 和 double 字段。award(students[0]) 给第一位学生加 2.5 分，total(students) 遍历同一数组。两个执行后端都输出 `Lemon 18 172.5`。在 JVM 上单独分发生成的 class 时，请保留生成目录下的 site/ilemon/runtime 辅助类。

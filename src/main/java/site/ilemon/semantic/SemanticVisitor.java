@@ -106,6 +106,7 @@ public final class SemanticVisitor {
         typedStatements.clear();
         sourceMethodSymbols.clear();
         methods.clear();
+        matrixParams.clear();
         methodLocals = null;
         variableScopes = null;
         unassigned = null;
@@ -144,11 +145,17 @@ public final class SemanticVisitor {
                 mainClass.getClassId(), typedMethods, source.getSourceSpan());
     }
 
+    private final Map<String, Set<Integer>> matrixParams = new java.util.HashMap<>();
+
     private void declareMethods(List<Ast.Method.Base> methodNodes) {
         for (Ast.Method.Base methodBase : methodNodes) {
             Ast.Method.MethodSingle method = (Ast.Method.MethodSingle) methodBase;
             ArrayList<TypedAst.Type> parameterTypes = new ArrayList<TypedAst.Type>();
+            Set<Integer> matrices = new java.util.HashSet<>();
+            matrixParams.put(method.getId(), matrices);
             for (Ast.Declare.Base formalBase : method.getFormals()) {
+                if (((Ast.Declare.DeclareSingle)formalBase).getId().endsWith("$rows"))
+                    matrices.add(parameterTypes.size()-1);
                 parameterTypes.add(typeOf(((Ast.Declare.DeclareSingle) formalBase).getType()));
             }
             TypedAst.MethodSymbol symbol = new TypedAst.MethodSymbol(method.getId(),
@@ -191,6 +198,8 @@ public final class SemanticVisitor {
         ArrayList<TypedAst.Declaration> formals = new ArrayList<TypedAst.Declaration>();
         for (Ast.Declare.Base formalBase : source.getFormals()) {
             Ast.Declare.DeclareSingle formal = (Ast.Declare.DeclareSingle) formalBase;
+            if (typeOf(formal.getType()) == TypedAst.Type.VOID)
+                error(formal.getSourceSpan(), "形参不能为 void");
             formals.add(declare(formal, TypedAst.Symbol.Kind.PARAMETER));
         }
 
@@ -338,6 +347,7 @@ public final class SemanticVisitor {
             typed = new TypedAst.While(condition, body, node.getSourceSpan());
         } else if (source instanceof Ast.Stmt.For) {
             Ast.Stmt.For node = (Ast.Stmt.For) source;
+            enterScope();
             TypedAst.Stmt initializer = node.getInit() == null ? null : analyzeStatement(node.getInit());
             TypedAst.Expr condition = analyzeExpression(node.getCondition());
             requireBooleanCondition(condition, "for");
@@ -347,6 +357,7 @@ public final class SemanticVisitor {
             mergePaths(flow.continues);
             TypedAst.Stmt update = node.getUpdate() == null ? null : analyzeStatement(node.getUpdate());
             leaveLoop(flow);
+            exitScope();
             typed = new TypedAst.For(initializer, condition, update, body, node.getSourceSpan());
         } else if (source instanceof Ast.Stmt.Return) {
             Ast.Stmt.Return node = (Ast.Stmt.Return) source;
@@ -415,6 +426,8 @@ public final class SemanticVisitor {
                 continue;
             }
             char placeholder = placeholders.get(i);
+            if (placeholder == 's' && expression.getType() != TypedAst.Type.STRING)
+                error(expression.getSourceSpan(), "%s 需要 String");
             if (placeholder == 'c' && expression.getType() != TypedAst.Type.CHAR)
                 error(expression.getSourceSpan(), "%c 需要 char");
             if (placeholder == 'd' && expression.getType() != TypedAst.Type.INT) {
@@ -474,6 +487,10 @@ public final class SemanticVisitor {
         TypedAst.Expr typed;
         if (source instanceof Ast.Expr.CharLiteral) {
             typed = new TypedAst.CharLiteral((char)((Ast.Expr.IntLiteral)source).getValue().intValue(), source.getSourceSpan());
+        } else if (source instanceof Ast.Expr.EnumLiteral) {
+            Ast.Expr.EnumLiteral node = (Ast.Expr.EnumLiteral) source;
+            typed = new TypedAst.IntLiteral(TypedAst.Type.enumeration(node.enumName, false, -1),
+                    node.getValue(), node.enumName + "." + node.member, node.getSourceSpan());
         } else if (source instanceof Ast.Expr.IntLiteral) {
             Ast.Expr.IntLiteral node = (Ast.Expr.IntLiteral) source;
             typed = new TypedAst.IntLiteral(
@@ -515,6 +532,8 @@ public final class SemanticVisitor {
             Ast.Expr.ArrayLength node = (Ast.Expr.ArrayLength) source;
             TypedAst.Symbol array = resolveVisible(
                     node.getArrayName(), node.getSourceSpan(), "数组");
+            if (array.getType() == TypedAst.Type.STRING)
+                return stringOp("STR_LEN", TypedAst.Type.INT, node.getSourceSpan(), stringRef(array, node.getSourceSpan()));
             TypedAst.Type type = TypedAst.Type.INT;
             if (!array.getType().isError() && !array.getType().isArray()) {
                 error(node.getSourceSpan(), String.format("变量 '%s' 不是数组，实际类型为 %s",
@@ -586,12 +605,27 @@ public final class SemanticVisitor {
         analysisDepth--;
     }
 
+    private TypedAst.Expr stringOp(String op, TypedAst.Type result, SourceSpan span, TypedAst.Expr... args) {
+        List<TypedAst.Type> types = new ArrayList<>();
+        for (TypedAst.Expr arg : args) types.add(arg.getType());
+        TypedAst.MethodSymbol builtin = new TypedAst.MethodSymbol("$" + op, result, types, span);
+        return new TypedAst.Call(builtin, java.util.Arrays.asList(args), result, span);
+    }
+
+    private TypedAst.Expr stringRef(TypedAst.Symbol symbol, SourceSpan span) {
+        if (reachable && unassigned.contains(symbol))
+            error(span, "变量 '" + symbol.getName() + "' 在使用前未赋值");
+        return new TypedAst.Id(symbol, TypedAst.Type.STRING, span);
+    }
+
     private TypedAst.Expr analyzeArithmetic(Ast.Expr.BinaryExpr source) {
         TypedAst.Expr left = analyzeExpression(source.getLeft());
         TypedAst.Expr right = analyzeExpression(source.getRight());
         if (hasError(left, right)) {
             return new TypedAst.ErrorExpr(source.getSourceSpan());
         }
+        if (source instanceof Ast.Expr.Add && left.getType() == TypedAst.Type.STRING && right.getType() == TypedAst.Type.STRING)
+            return stringOp("STR_CAT", TypedAst.Type.STRING, source.getSourceSpan(), left, right);
         TypedAst.Type type = promoteNumeric(left.getType(), right.getType());
         if (type == null) {
             error(source.getSourceSpan(), String.format(
@@ -644,7 +678,12 @@ public final class SemanticVisitor {
             return new TypedAst.ErrorExpr(source.getSourceSpan());
         }
         boolean equality = source instanceof Ast.Expr.EQ || source instanceof Ast.Expr.NEQ;
+        if (equality && left.getType() == TypedAst.Type.STRING && right.getType() == TypedAst.Type.STRING) {
+            TypedAst.Expr eq = stringOp("STR_EQ", TypedAst.Type.BOOL, source.getSourceSpan(), left, right);
+            return source instanceof Ast.Expr.EQ ? eq : new TypedAst.Not(eq, source.getSourceSpan());
+        }
         boolean valid = promoteNumeric(left.getType(), right.getType()) != null
+                || (equality && left.getType().getKind() == TypedAst.Type.Kind.ENUM && left.getType().equals(right.getType()))
                 || (equality && left.getType() == TypedAst.Type.BOOL
                 && right.getType() == TypedAst.Type.BOOL);
         if (!valid) {
@@ -677,6 +716,10 @@ public final class SemanticVisitor {
         TypedAst.Expr index = analyzeExpression(source.getIndex());
         TypedAst.Symbol array = resolveVisible(
                 source.getArrayName(), source.getSourceSpan(), "数组");
+        if (array.getType() == TypedAst.Type.STRING) {
+            if (index.getType() != TypedAst.Type.INT) error(index.getSourceSpan(), "字符串下标必须是 int");
+            return stringOp("STR_AT", TypedAst.Type.CHAR, source.getSourceSpan(), stringRef(array, source.getSourceSpan()), index);
+        }
         TypedAst.Type type = array.getType().elementType();
         if (!array.getType().isError() && !array.getType().isArray()) {
             error(source.getSourceSpan(), String.format("变量 '%s' 不是数组，实际类型为 %s",
@@ -697,10 +740,42 @@ public final class SemanticVisitor {
                                        SourceSpan sourceSpan, boolean expressionContext) {
         ArrayList<TypedAst.Expr> arguments = new ArrayList<TypedAst.Expr>();
         for (Ast.Expr.Base sourceArgument : sourceArguments) {
+            String id = sourceArgument instanceof Ast.Expr.Id ? ((Ast.Expr.Id)sourceArgument).getId() : null;
+            TypedAst.Symbol rows = id == null ? null : lookup(id + "$rows");
+            boolean expectsMatrix = matrixParams.getOrDefault(name, Collections.emptySet()).contains(arguments.size());
+            if ((rows != null) != expectsMatrix)
+                error(sourceArgument.getSourceSpan(), "二维数组与普通参数不能混用");
             arguments.add(analyzeExpression(sourceArgument));
+            if (expectsMatrix && rows != null) {
+                arguments.add(new TypedAst.Id(rows, TypedAst.Type.INT, sourceArgument.getSourceSpan()));
+                arguments.add(new TypedAst.Id(lookup(id + "$cols"), TypedAst.Type.INT, sourceArgument.getSourceSpan()));
+            }
         }
         TypedAst.MethodSymbol method = methods.get(name);
-        if (method == null && "readInt".equals(name)) method = TypedAst.MethodSymbol.READ_INT;
+        if ("$MATRIX_INDEX".equals(name) || "$MATRIX_SIZE".equals(name)) {
+            for (TypedAst.Expr arg : arguments)
+                if (arg.getType() != TypedAst.Type.INT) error(arg.getSourceSpan(), "二维数组尺寸与下标必须为 int");
+            method = new TypedAst.MethodSymbol(name, TypedAst.Type.INT,
+                    Collections.nCopies(arguments.size(), TypedAst.Type.INT), sourceSpan);
+        }
+        if ("std.file.readText".equals(name))
+            method = new TypedAst.MethodSymbol("$READ_TEXT", TypedAst.Type.STRING,
+                    Collections.singletonList(TypedAst.Type.STRING), sourceSpan);
+        if ("std.str.substring".equals(name))
+            method = new TypedAst.MethodSymbol("$STR_SLICE", TypedAst.Type.STRING,
+                    java.util.Arrays.asList(TypedAst.Type.STRING, TypedAst.Type.INT, TypedAst.Type.INT), sourceSpan);
+        if ("std.str.isLetter".equals(name) || "std.str.isDigit".equals(name))
+            method = new TypedAst.MethodSymbol(name.endsWith("isLetter") ? "$IS_LETTER" : "$IS_DIGIT",
+                    TypedAst.Type.BOOL, Collections.singletonList(TypedAst.Type.CHAR), sourceSpan);
+        // Qualified reads bypass user declarations. Bare names retain lexical compatibility.
+        String builtin = name.startsWith("std.io.") ? name.substring("std.io.".length()) : name;
+        if (method == null && "readDouble".equals(builtin))
+            method = new TypedAst.MethodSymbol("$READ_DOUBLE", TypedAst.Type.DOUBLE, java.util.Collections.emptyList(), SourceSpan.UNKNOWN);
+        if (method == null && "readLine".equals(builtin))
+            method = new TypedAst.MethodSymbol("$READ_LINE", TypedAst.Type.STRING, java.util.Collections.emptyList(), SourceSpan.UNKNOWN);
+        if (method == null && "readChar".equals(builtin))
+            method = new TypedAst.MethodSymbol("$READ_CHAR", TypedAst.Type.CHAR, java.util.Collections.emptyList(), SourceSpan.UNKNOWN);
+        if (method == null && "readInt".equals(builtin)) method = TypedAst.MethodSymbol.READ_INT;
         if (method == null) {
             error(sourceSpan, "未定义的方法: " + name);
             method = new TypedAst.MethodSymbol(name, TypedAst.Type.ERROR,
@@ -782,6 +857,10 @@ public final class SemanticVisitor {
             return TypedAst.Type.ERROR;
         }
         switch (source.getKind()) {
+            case ENUM: return TypedAst.Type.enumeration(((Ast.Type.EnumType) source).name, false, -1);
+            case ENUM_ARRAY:
+                Ast.Type.EnumArray array = (Ast.Type.EnumArray) source;
+                return TypedAst.Type.enumeration(array.name, true, array.getSize());
             case CHAR: return TypedAst.Type.CHAR;
             case CHAR_ARRAY: return TypedAst.Type.array(TypedAst.Type.Kind.CHAR_ARRAY, ((Ast.Type.CharArray)source).getSize());
             case INT:
@@ -805,6 +884,8 @@ public final class SemanticVisitor {
             case DOUBLE_ARRAY:
                 return TypedAst.Type.array(TypedAst.Type.Kind.DOUBLE_ARRAY,
                         ((Ast.Type.DoubleArray) source).getSize());
+            case STRING_ARRAY:
+                return TypedAst.Type.array(TypedAst.Type.Kind.STRING_ARRAY, ((Ast.Type.StringArray)source).getSize());
             case BOOL_ARRAY:
                 return TypedAst.Type.array(TypedAst.Type.Kind.BOOL_ARRAY,
                         ((Ast.Type.BoolArray) source).getSize());
@@ -817,6 +898,9 @@ public final class SemanticVisitor {
         if (target.isError() || source.isError()) {
             return true;
         }
+        if (target.getKind() == TypedAst.Type.Kind.ENUM) return target.equals(source);
+        if (target.getKind() == TypedAst.Type.Kind.ENUM_ARRAY)
+            return source.getKind() == target.getKind() && target.elementType().equals(source.elementType());
         if (target.getKind() == source.getKind()) {
             return true;
         }
@@ -906,7 +990,7 @@ public final class SemanticVisitor {
                 break;
             }
             char placeholder = format.charAt(++i);
-            if (placeholder == 'c' || placeholder == 'd' || placeholder == 'f') {
+            if (placeholder == 's' || placeholder == 'c' || placeholder == 'd' || placeholder == 'f') {
                 placeholders.add(placeholder);
             } else {
                 error(sourceSpan, "printf 不支持占位符 %" + placeholder);

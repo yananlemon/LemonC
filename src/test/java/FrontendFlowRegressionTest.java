@@ -18,6 +18,12 @@ public class FrontendFlowRegressionTest {
         } finally { Files.deleteIfExists(source); Files.deleteIfExists(dir); }
     }
 
+    @Test public void loopVariableIsNotVisibleAfterFor() throws Exception {
+        SemanticResult result = analyze("void main(){for(int i=0;i<2;i++){}printf(\"%d\",i);}");
+        assertFalse(result.isSuccess());
+        assertTrue(result.getDiagnostics().toString().contains("i"));
+    }
+
     @Test public void continueEdgesMustInitializeUpdateReads() throws Exception {
         SemanticResult result = analyze("void main(){int x; int i=0; for(i=0;i<2;i=x){if(i==0){continue;}x=2;}}");
         assertFalse(result.isSuccess());

@@ -335,8 +335,8 @@ public class Ast {
          * 类型枚举，用于类型安全的比较（替代 toString().equals() 方式）
          */
         public enum TypeKind {
-            CHAR, CHAR_ARRAY, INT, FLOAT, DOUBLE, BOOL, STRING, VOID,
-            INT_ARRAY, FLOAT_ARRAY, DOUBLE_ARRAY, BOOL_ARRAY
+            ENUM, ENUM_ARRAY, CHAR, CHAR_ARRAY, INT, FLOAT, DOUBLE, BOOL, STRING, VOID,
+            INT_ARRAY, FLOAT_ARRAY, DOUBLE_ARRAY, STRING_ARRAY, BOOL_ARRAY
         }
 
         public static abstract class Base extends Node {
@@ -355,6 +355,18 @@ public class Ast {
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
             }
+        }
+        public static final class EnumType extends Int {
+            public final String name;
+            public EnumType(String name) { this.name = name; }
+            @Override public TypeKind getKind() { return TypeKind.ENUM; }
+            @Override public String toString() { return "@" + name; }
+        }
+        public static final class EnumArray extends IntArray {
+            public final String name;
+            public EnumArray(String name, int size) { super(size); this.name = name; }
+            @Override public TypeKind getKind() { return TypeKind.ENUM_ARRAY; }
+            @Override public String toString() { return "@" + name + "[]"; }
         }
         public static class Char extends Int {
             @Override public TypeKind getKind() { return TypeKind.CHAR; }
@@ -475,6 +487,18 @@ public class Ast {
             public void accept(ISemanticVisitor v) { v.visit(this); }
         }
 
+        public static class StringArray extends Base {
+            private final int size;
+            public int getSize() { return this.size; }
+            public StringArray() { this.size = -1; }
+            public StringArray(int size) { this.size = size; }
+            @Override
+            public TypeKind getKind() { return TypeKind.STRING_ARRAY; }
+            @Override
+            public String toString() { return "@String[]"; }
+            @Override
+            public void accept(ISemanticVisitor v) { v.visit(this); }
+        }
         public static class BoolArray extends Base {
             private final int size;
             public int getSize() { return this.size; }
@@ -706,6 +730,16 @@ public class Ast {
         public static class CharLiteral extends IntLiteral {
             public CharLiteral(char value, int line) { super((int)value, line); }
         }
+        public static final class EnumLiteral extends IntLiteral {
+            public final String enumName;
+            public final String member;
+            public EnumLiteral(String name, String member, int ordinal, int line) {
+                super(ordinal, line);
+                this.enumName = name;
+                this.member = member;
+            }
+        }
+
         public static class IntLiteral extends Base {
             private final Integer value;
             private String rawValue;

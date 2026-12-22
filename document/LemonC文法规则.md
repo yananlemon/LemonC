@@ -1,6 +1,6 @@
-# LemonC 当前实现文法规则
+# LemonC 前端实现与文法笔记
 
-本文档描述 LemonC 当前代码真实接受的词法规则与语法规则。它不是理想化语言设计稿，而是对 `Lexer` 与 `Parser` 当前实现的精确整理。
+语言规则以 [Lemon 语言规范 · 0.1 草案](../docs/LEMON_LANGUAGE_SPEC.md) 为准。以下保留解析器实现笔记和历史文法供参考。
 
 代码依据：
 
@@ -110,7 +110,7 @@ boolLiteral ::= "true" | "false"
 - 数字拼写只使用 ASCII 数字；标识符仍支持 Unicode 字母和数字。`1abc`、`1.0ff`、
   `1e2x`、`1.2.3` 属于非法数值拼写，在词法阶段报错。
 - 整数字面量表示非负的 int 值，范围为 0..2147483647（各进制相同）。负号是独立的一元运算符；
-  最小 int 可写为 `-2147483647 - 1`。整数运算按 32 位补码回绕。
+  最小 int 可直接写为 `-2147483648`，该十进制幅值仅允许直接跟在一元负号后。整数运算按 32 位补码回绕。
 - **无后缀小数字面量默认类型为 float**，但直接用于 double 上下文时按源码十进制原文定型，
   保留既有规则，例如 `double a = 3.14159265358979;`。这个规则适用于赋值、初始化、
   实参、返回值、数组元素、混合数值运算和比较。
@@ -166,7 +166,7 @@ methodList ::= method*
 
 ```ebnf
 method ::= methodReturnType methodNameToken "(" formalParams? ")" methodBody
-methodReturnType ::= "void" | "int" | "char" | "float" | "double" | "bool"
+methodReturnType ::= "void" | "int" | "char" | "float" | "double" | "bool" | "String"
 methodBody ::= "{" blockItem* "}"
 blockItem ::= localVarDecl | stmt
 ```
@@ -184,13 +184,13 @@ formalParams ::= formalParam ("," formalParam)*
 formalParam ::= valueParam | arrayParam
 valueParam ::= paramType identifier
 arrayParam ::= paramType identifier "[" "]"
-paramType ::= "int" | "char" | "float" | "double" | "bool"
+paramType ::= "int" | "char" | "float" | "double" | "bool" | "String"
 ```
 
 当前实现细节：
 
 - 形参不支持 `void`。
-- 形参不支持 `String`。
+- 形参支持 `String`，不支持字符串数组。
 - 数组形参只能写 `int a[]`、`float a[]`、`double a[]`、`bool a[]`、`char a[]`。
 - 数组形参不能写固定大小，例如 `int a[3]` 会在 Parser 阶段失败。
 
@@ -200,20 +200,20 @@ paramType ::= "int" | "char" | "float" | "double" | "bool"
 localVarDecl ::= scalarDecl | arrayDecl
 scalarDecl ::= localType identifier ("=" expr)? ";"
 arrayDecl ::= localType identifier "[" expr "]" ";"
-localType ::= "int" | "char" | "float" | "double" | "bool"
+localType ::= "int" | "char" | "float" | "double" | "bool" | "String"
 ```
 
 当前实现细节：
 
-- 直接写定的长度须为正整数。
+- 长度可为零，负长度在运行时拒绝。
 - 运行时长度表达式须为 int，每次执行声明时求值一次。运行时长度为零可创建空数组，负数触发运行时错误。
 - 当前支持 `int[]`、`float[]`、`double[]`、`bool[]`、`char[]`。
 - 标量支持可选初始化，例如 `int x = 1;`。
 - 数组声明不支持初始化表达式。
 - 局部声明可位于方法体或嵌套块中的任意 block-item 位置。
 - 不支持全局变量。
-- 不支持 `String` 变量。
-- 不支持指针、结构体、对象类型。
+- `String` 变量使用前必须赋值。
+- 支持平面结构体，不支持指针及带方法的对象。
 
 ## 6. 语句
 
@@ -256,7 +256,7 @@ ifStmt ::= "if" "(" expr ")" stmt ("else" stmt)?
 whileStmt ::= "while" "(" expr ")" stmt
 
 forStmt ::= "for" "(" forInit? ";" forCondition? ";" forUpdate? ")" stmt
-forInit ::= simpleStmtWithoutTerminator
+forInit ::= simpleStmtWithoutTerminator | (localType | enumName) identifier ("=" expr)?
 forCondition ::= expr
 forUpdate ::= simpleStmtWithoutTerminator
 
@@ -269,7 +269,7 @@ blockStmt ::= "{" blockItem* "}"
 当前实现细节：
 
 - `for (;;)` 支持，省略 condition 时 Parser 会生成 `true` 条件。
-- `for` 的 init/update 只支持赋值、数组赋值、方法调用，不支持变量声明。
+- `for` 初始化可用一个简单语句或一个标量声明（如 `int i = 0`）。变量作用域限于该循环，结束后可重新声明同名变量。更新只允许一个简单语句。
 - `break` 与 `continue` 是否位于循环内部由语义阶段检查。
 - block 里可以穿插普通语句和局部变量声明。
 - 当前没有空语句 `;`。
@@ -402,9 +402,9 @@ arrayLength ::= identifier "." "length"
 ## 9. 当前不支持的语法
 
 ```text
-String 变量、String 参数、String 返回值
+String 数组、字符串元素赋值
 指针
-结构体 / 类字段 / 多 class
+嵌套结构体 / 类字段 / 多 class
 全局变量
 数组初始化：int a[3] = ...
 数组字面量
@@ -433,12 +433,39 @@ import / package
    遍历收集），Parser 不再在解析过程中把声明提升到方法级。语义分析完全不使用这张清单，
    作用域可见性只由作用域栈决定；后端使用 Typed-AST 的符号与局部变量列表分配槽位；
    `TranslatorVisitor` 也委托给共享 LemonIR 管线。被遮蔽或同名的声明各自是独立符号，因此会得到独立槽位。
-4. `String` 已被 Lexer 识别为关键字，但 Parser 仍不把它作为可声明类型。
+4. `String` 可以作为变量、形参和返回类型。
 
-## 11. 建议的下一步
+## 字符串和输入
 
-如果要把 LemonC 做成顶级本科项目，建议下一步把当前 Parser 重构目标定为：
+字符串不可变。两个 String 可用 `+` 拼接，`==` 和 `!=` 比较内容。对 String 变量，`s.length` 返回 UTF-16 代码单元数，`s[i]` 从零开始读取 char，越界时报运行时错误。用 `%s` 输出字符串，用 `%c` 输出字符。格式串本身仍须为字面量。
 
-1. 为字符串变量、字符串参数和字符串返回值补完整语义与后端支持。
-2. 为本文每条核心产生式补 Parser 单元测试。
-3. 将本文档作为正式语言规格，并在新增语法时先改文法、再改 Parser、再补测试。
+`readInt()`、`readDouble()` 和 `readChar()` 按空白分隔读取。小数支持十进制和科学计数法，必须有限。字符须为单个非空白 UTF-16 代码单元。`readLine()` 读取整行并保留空行。紧跟按词读取时，先跳过分隔空格及制表符，若已到行尾则读取下一行。输入编码为 UTF-8。
+
+示例见 [Greeting.lemon](../studio-native/Greeting.lemon)。先输入 Andy Lee，再输入 98.5 A，输出 `Hello Andy Lee 8 A 98.5 A`。
+
+## 矩形二维数组
+
+```ebnf
+matrixDecl ::= elementType id "[" expr "]" "[" expr "]" ";"
+matrixParam ::= elementType id "[" "]" "[" "]"
+matrixAccess ::= id "[" expr "]" "[" expr "]"
+elementType ::= "int" | "double" | "float" | "bool" | "char"
+```
+
+尺寸与下标均要求 int。声明时先求行数再求列数，各求值一次，允许空矩阵。尺寸为负或元素总数超出有符号 32 位整数范围时报错。行列从 0 开始，分别检查边界。`m.length` 和 `m.rows` 表示行数，`m.cols` 表示列数。传参共享元素存储。暂不支持整行赋值、交错数组和 String 数组。复合赋值与自增要求下标为变量或整数常量。
+
+编译器使用按行排列的一维数组和两个隐藏尺寸参数。MATRIX_SIZE 检查元素总数，MATRIX_INDEX 分别检查行列并计算偏移。JVM 生成目录中的 site/ilemon/runtime/LemonMatrix.class 需随程序一起保留。示例见 [Matrix.lemon](../studio-native/Matrix.lemon)。
+
+## 结构体
+
+```ebnf
+structDecl ::= "struct" id "{" fieldDecl fieldDecl* "}" ";"?
+fieldDecl ::= ("int" | "float" | "double" | "bool" | "char" | "String") id ";"
+recordLocal ::= structName id ("[" expr "]")? ";"
+recordParam ::= structName id ("[" "]")?
+fieldAccess ::= id ("[" expr "]")? "." id
+```
+
+结构体定义写在 class 之前或类内首个方法之前。类型按名称区分，字段布局相同的不同类型不能互传。局部结构体自动分配，数值和 char 初值为零，bool 为 false，String 为空串。结构体数组只支持一维，长度表达式只求值一次，可通过 .length 查询。
+
+调用时可以传单个变量、数组元素或整个数组。参数按引用共享字段存储，传入某个元素时先验证下标。只支持逐字段读写，不支持整条记录赋值、结构体返回值、嵌套结构体或数组字段。结构体内部按字段分列存储，字符串列仅用于结构体，不开放普通 String 数组声明。

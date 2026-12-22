@@ -20,6 +20,14 @@ public class Instruction {
     private final List<Value> operands;
 
     /** 该指令对应的源码位置，用于运行时错误定位；未知时为 {@link SourceSpan#UNKNOWN}。 */
+    private String function, block;
+    private boolean blockEntry;
+    public void setOrigin(String function, String block, boolean entry) {
+        this.function = function; this.block = block; this.blockEntry = entry;
+    }
+    public String getFunctionName() { return function; }
+    public String getBlockLabel() { return block; }
+    public boolean isBlockEntry() { return blockEntry; }
     private SourceSpan sourceSpan = SourceSpan.UNKNOWN;
 
     public Instruction(Opcode opcode) {

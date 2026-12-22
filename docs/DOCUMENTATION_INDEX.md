@@ -1,8 +1,6 @@
 # LemonC 文档索引
 
-> 更新于 2026-09-09。源码、自动化测试和示例 manifest 是最终事实来源。
-> 当前基线：50 个主 Java 文件、15 个 package、393 个测试、87 个端到端示例、
-> JVM/LemonVM 双后端、JDK 8 CI、Apache-2.0。
+> 语言规则更新于 2026-12-14。实现与规范冲突时，保留最小复现并核对两个后端。
 
 ## 当前文档
 
@@ -10,10 +8,13 @@
 
 | 文档 | 职责 |
 |---|---|
+| [0.1 设计审查与 1.0 建议](LEMON_SPEC_REVIEW.md) | 已知差异、最小复现和验收目标 |
+| [Lemon 语言规范 · 0.1 草案](LEMON_LANGUAGE_SPEC.md) | 语言定义、静态与运行语义、后端一致性要求 |
+| [Lemon 语言能力评估与应用路线](LEMON_CAPABILITIES.md) | 2026-12-22 工作区快照，含实测程序、自举边界、选型建议与下一阶段验收标准 |
 | [`../README.md`](../README.md) | 项目入口、构建、CLI、能力概览 |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 当前编译管线、模块边界、数据所有权和兼容入口 |
 | [`LEMONC_FEATURES.md`](LEMONC_FEATURES.md) | 语言能力、限制、示例和 CLI |
-| [`../document/LemonC文法规则.md`](../document/LemonC文法规则.md) | 词法、文法和语义约束 |
+| [`../document/LemonC文法规则.md`](../document/LemonC文法规则.md) | 前端实现笔记与历史文法 |
 | [`../CODE_REVIEW.md`](../CODE_REVIEW.md) | 当前评审摘要与 90 分路线 |
 | [`LEMONC_FULL_REVIEW.md`](LEMONC_FULL_REVIEW.md) | 以当前源码为准的完整编译原理评审 |
 | [`../document/LemonC项目总结.md`](../document/LemonC项目总结.md) | 当前项目结构与实现总结 |

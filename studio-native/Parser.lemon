@@ -1,0 +1,762 @@
+class Parser {
+    // BEGIN SHARED TYPES
+    enum TokenKind {
+        Invalid, EOF, Class, Main, Void, Char,
+        CharLiteral, StringType, Int, Float, Double, Bool,
+        While, For, True, False, If, Else,
+        Printf, Return, Break, Continue, Add, Sub,
+        Mul, Div, Mod, Increment, Decrement, AddAssign,
+        SubAssign, MulAssign, DivAssign, ModAssign, LT, GT,
+        LTE, GTE, EQ, NEQ, And, Or,
+        Not, Lbrace, Rbrace, Lparen, Rparen, Lbracket,
+        Rbracket, Semicolon, Comma, Dot, Id, Num,
+        FloatLiteral, DoubleLiteral, StringLiteral, Assign, PrintLine
+    }
+
+    struct Cursor {
+        int pos;
+        int line;
+        int col;
+        TokenKind previous;
+    }
+
+    struct Token {
+        TokenKind kind;
+        String word;
+        int row;
+        int column;
+        int endRow;
+        int endColumn;
+    }
+
+    // END SHARED TYPES
+    struct State {
+        int at;
+        int count;
+        int depth;
+        int types;
+        String error;
+    }
+
+    // Node 0 is null. All other indices stay stable until the parse ends.
+    struct Node {
+        String tag;
+        int anchor;
+        int first;
+        int last;
+        int sibling;
+        int priorType;
+    }
+
+    // BEGIN SHARED LEXER
+    String tokenName(TokenKind kind) {
+        if (kind == TokenKind.EOF) return "EOF";
+        if (kind == TokenKind.Class) return "Class";
+        if (kind == TokenKind.Main) return "Main";
+        if (kind == TokenKind.Void) return "Void";
+        if (kind == TokenKind.Char) return "Char";
+        if (kind == TokenKind.CharLiteral) return "CharLiteral";
+        if (kind == TokenKind.StringType) return "StringType";
+        if (kind == TokenKind.Int) return "Int";
+        if (kind == TokenKind.Float) return "Float";
+        if (kind == TokenKind.Double) return "Double";
+        if (kind == TokenKind.Bool) return "Bool";
+        if (kind == TokenKind.While) return "While";
+        if (kind == TokenKind.For) return "For";
+        if (kind == TokenKind.True) return "True";
+        if (kind == TokenKind.False) return "False";
+        if (kind == TokenKind.If) return "If";
+        if (kind == TokenKind.Else) return "Else";
+        if (kind == TokenKind.Printf) return "Printf";
+        if (kind == TokenKind.Return) return "Return";
+        if (kind == TokenKind.Break) return "Break";
+        if (kind == TokenKind.Continue) return "Continue";
+        if (kind == TokenKind.Add) return "Add";
+        if (kind == TokenKind.Sub) return "Sub";
+        if (kind == TokenKind.Mul) return "Mul";
+        if (kind == TokenKind.Div) return "Div";
+        if (kind == TokenKind.Mod) return "Mod";
+        if (kind == TokenKind.Increment) return "Increment";
+        if (kind == TokenKind.Decrement) return "Decrement";
+        if (kind == TokenKind.AddAssign) return "AddAssign";
+        if (kind == TokenKind.SubAssign) return "SubAssign";
+        if (kind == TokenKind.MulAssign) return "MulAssign";
+        if (kind == TokenKind.DivAssign) return "DivAssign";
+        if (kind == TokenKind.ModAssign) return "ModAssign";
+        if (kind == TokenKind.LT) return "LT";
+        if (kind == TokenKind.GT) return "GT";
+        if (kind == TokenKind.LTE) return "LTE";
+        if (kind == TokenKind.GTE) return "GTE";
+        if (kind == TokenKind.EQ) return "EQ";
+        if (kind == TokenKind.NEQ) return "NEQ";
+        if (kind == TokenKind.And) return "And";
+        if (kind == TokenKind.Or) return "Or";
+        if (kind == TokenKind.Not) return "Not";
+        if (kind == TokenKind.Lbrace) return "Lbrace";
+        if (kind == TokenKind.Rbrace) return "Rbrace";
+        if (kind == TokenKind.Lparen) return "Lparen";
+        if (kind == TokenKind.Rparen) return "Rparen";
+        if (kind == TokenKind.Lbracket) return "Lbracket";
+        if (kind == TokenKind.Rbracket) return "Rbracket";
+        if (kind == TokenKind.Semicolon) return "Semicolon";
+        if (kind == TokenKind.Comma) return "Comma";
+        if (kind == TokenKind.Dot) return "Dot";
+        if (kind == TokenKind.Id) return "Id";
+        if (kind == TokenKind.Num) return "Num";
+        if (kind == TokenKind.FloatLiteral) return "FloatLiteral";
+        if (kind == TokenKind.DoubleLiteral) return "DoubleLiteral";
+        if (kind == TokenKind.StringLiteral) return "StringLiteral";
+        if (kind == TokenKind.Assign) return "Assign";
+        if (kind == TokenKind.PrintLine) return "PrintLine";
+        return "Invalid";
+    }
+
+    // Offsets count UTF-16 units. Token ends are exclusive.
+    TokenKind keyword(String word) {
+        if (word == "class") return TokenKind.Class;
+        if (word == "main") return TokenKind.Main;
+        if (word == "true") return TokenKind.True;
+        if (word == "false") return TokenKind.False;
+        if (word == "void") return TokenKind.Void;
+        if (word == "String") return TokenKind.StringType;
+        if (word == "char") return TokenKind.Char;
+        if (word == "int") return TokenKind.Int;
+        if (word == "bool") return TokenKind.Bool;
+        if (word == "float") return TokenKind.Float;
+        if (word == "double") return TokenKind.Double;
+        if (word == "if") return TokenKind.If;
+        if (word == "else") return TokenKind.Else;
+        if (word == "while") return TokenKind.While;
+        if (word == "for") return TokenKind.For;
+        if (word == "printf") return TokenKind.Printf;
+        if (word == "printLine") return TokenKind.PrintLine;
+        if (word == "return") return TokenKind.Return;
+        if (word == "break") return TokenKind.Break;
+        if (word == "continue") return TokenKind.Continue;
+        return TokenKind.Id;
+    }
+
+    TokenKind operatorKind(String word) {
+        if (word == "+") return TokenKind.Add;
+        if (word == "-") return TokenKind.Sub;
+        if (word == "*") return TokenKind.Mul;
+        if (word == "/") return TokenKind.Div;
+        if (word == "%") return TokenKind.Mod;
+        if (word == "++") return TokenKind.Increment;
+        if (word == "--") return TokenKind.Decrement;
+        if (word == "+=") return TokenKind.AddAssign;
+        if (word == "-=") return TokenKind.SubAssign;
+        if (word == "*=") return TokenKind.MulAssign;
+        if (word == "/=") return TokenKind.DivAssign;
+        if (word == "%=") return TokenKind.ModAssign;
+        if (word == "<") return TokenKind.LT;
+        if (word == ">") return TokenKind.GT;
+        if (word == "<=") return TokenKind.LTE;
+        if (word == ">=") return TokenKind.GTE;
+        if (word == "==") return TokenKind.EQ;
+        if (word == "!=") return TokenKind.NEQ;
+        if (word == "&&") return TokenKind.And;
+        if (word == "||") return TokenKind.Or;
+        if (word == "!") return TokenKind.Not;
+        if (word == "{") return TokenKind.Lbrace;
+        if (word == "}") return TokenKind.Rbrace;
+        if (word == "(") return TokenKind.Lparen;
+        if (word == ")") return TokenKind.Rparen;
+        if (word == "[") return TokenKind.Lbracket;
+        if (word == "]") return TokenKind.Rbracket;
+        if (word == ";") return TokenKind.Semicolon;
+        if (word == ",") return TokenKind.Comma;
+        if (word == ".") return TokenKind.Dot;
+        if (word == "=") return TokenKind.Assign;
+        return TokenKind.Invalid;
+    }
+
+    bool digit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    int hexValue(char c) {
+        if (digit(c)) return c - '0';
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        return -1;
+    }
+
+    bool identifierStart(char c) {
+        return c == '_' || std.str.isLetter(c);
+    }
+
+    bool identifierPart(char c) {
+        return identifierStart(c) || std.str.isDigit(c);
+    }
+
+    bool integerFits(String word, int base, int offset) {
+        int n = 0;
+        int i;
+        for (i = offset; i < word.length; i++) {
+            int d = hexValue(word[i]);
+            if (d < 0 || d >= base || n > (2147483647 - d) / base) return false;
+            n = n * base + d;
+        }
+        return true;
+    }
+
+    String decodeEscape(char c) {
+        if (c == 'n') return "\n";
+        if (c == 't') return "\t";
+        if (c == 'r') return "\r";
+        if (c == '\\') return "\\";
+        if (c == '"') return "\"";
+        if (c == '\'') return "'";
+        return "";
+    }
+
+    // Only the display format escapes control characters. Parsers receive decoded values.
+    String display(Token token) {
+        String value = token.word;
+        if (token.kind != TokenKind.StringLiteral && token.kind != TokenKind.CharLiteral) return value;
+        String result = "";
+        int i;
+        for (i = 0; i < value.length; i++) {
+            char c = value[i];
+            if (c == '\n') result = result + "\\n";
+            else if (c == '\t') result = result + "\\t";
+            else if (c == '\r') result = result + "\\r";
+            else if (c == '\\') result = result + "\\\\";
+            else result = result + std.str.substring(value, i, i + 1);
+        }
+        return result;
+    }
+
+    void init(Cursor cursor) {
+        cursor.pos = 0;
+        cursor.line = 1;
+        cursor.col = 1;
+        cursor.previous = TokenKind.Invalid;
+    }
+
+    // Invalid and EOF are terminal. For Invalid, word holds the diagnostic.
+    void nextToken(String text, Cursor cursor, Token token) {
+        int size = text.length;
+        int pos = cursor.pos;
+        int line = cursor.line;
+        int col = cursor.col;
+        TokenKind previous = cursor.previous;
+        if (pos == 0 && size > 0 && text[0] == 65279) pos++;
+        while (pos < size) {
+            char c = text[pos];
+            int start = pos;
+            int row = line;
+            int column = col;
+            TokenKind kind = TokenKind.Invalid;
+            String word = "";
+            token.row = row;
+            token.column = column;
+            token.kind = TokenKind.Invalid;
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                pos++;
+                if (c == '\n') {
+                    line++;
+                    col = 1;
+                } else col++;
+                continue;
+            }
+            if (c == '/' && pos + 1 < size && text[pos + 1] == '/') {
+                while (pos < size && text[pos] != '\n') pos++;
+                col += pos - start;
+                continue;
+            }
+            if (c == '/' && pos + 1 < size && text[pos + 1] == '*') {
+                pos += 2;
+                col += 2;
+                while (pos < size && !(pos + 1 < size && text[pos] == '*' && text[pos + 1] == '/')) {
+                    if (text[pos] == '\n') {
+                        line++;
+                        col = 1;
+                    } else col++;
+                    pos++;
+                }
+                if (pos == size) {
+                    token.word = "unclosed comment";
+                    return;
+                }
+                pos += 2;
+                col += 2;
+                continue;
+            }
+            if (identifierStart(c)) {
+                pos++;
+                while (pos < size && identifierPart(text[pos])) pos++;
+                word = std.str.substring(text, start, pos);
+                kind = keyword(word);
+            } else if (c == '"' || c == '\'') {
+                pos++;
+                int units = 0;
+                while (pos < size && text[pos] != c) {
+                    char ch = text[pos];
+                    if (ch == '\r' || ch == '\n' || ch == 0) break;
+                    if (ch == '\\') {
+                        pos++;
+                        if (pos == size || text[pos] == '\n' || text[pos] == '\r' || text[pos] == 0) break;
+                        String escaped = decodeEscape(text[pos]);
+                        if (escaped == "" || (c == '"' && text[pos] == '\'')) {
+                            token.word = "invalid escape";
+                            token.column = column + pos - start;
+                            return;
+                        }
+                        word = word + escaped;
+                    } else word = word + std.str.substring(text, pos, pos + 1);
+                    pos++;
+                    units++;
+                }
+                if (pos == size || text[pos] != c || (c == '\'' && units != 1)) {
+                    token.word = "invalid literal";
+                    return;
+                }
+                pos++;
+                kind = TokenKind.StringLiteral;
+                if (c == '\'') kind = TokenKind.CharLiteral;
+            } else if (digit(c) || (c == '.' && pos + 1 < size && digit(text[pos + 1]))) {
+                kind = TokenKind.Num;
+                bool hex = c == '0' && pos + 1 < size && (text[pos + 1] == 'x' || text[pos + 1] == 'X');
+                if (hex) {
+                    pos += 2;
+                    while (pos < size && hexValue(text[pos]) >= 0) pos++;
+                    if (pos == start + 2) kind = TokenKind.Invalid;
+                } else {
+                    while (pos < size && digit(text[pos])) pos++;
+                    if (pos < size && text[pos] == '.') {
+                        kind = TokenKind.FloatLiteral;
+                        pos++;
+                        while (pos < size && digit(text[pos])) pos++;
+                    }
+                    if (pos < size && (text[pos] == 'e' || text[pos] == 'E')) {
+                        kind = TokenKind.DoubleLiteral;
+                        pos++;
+                        if (pos < size && (text[pos] == '+' || text[pos] == '-')) pos++;
+                        if (pos == size || !digit(text[pos])) {
+                            token.word = "invalid exponent";
+                            return;
+                        }
+                        while (pos < size && digit(text[pos])) pos++;
+                    }
+                    if (pos < size && (text[pos] == 'f' || text[pos] == 'F')) {
+                        kind = TokenKind.FloatLiteral;
+                        pos++;
+                    } else if (pos < size && (text[pos] == 'd' || text[pos] == 'D')) {
+                        kind = TokenKind.DoubleLiteral;
+                        pos++;
+                    }
+                }
+                word = std.str.substring(text, start, pos);
+                if (kind == TokenKind.Num) {
+                    int base = 10;
+                    int offset = 0;
+                    if (hex) {
+                        base = 16;
+                        offset = 2;
+                    } else if (c == '0' && word.length > 1) base = 8;
+                    if (!integerFits(word, base, offset) && !(previous == TokenKind.Sub && word == "2147483648")) kind = TokenKind.Invalid;
+                }
+                if (pos < size && identifierPart(text[pos])) kind = TokenKind.Invalid;
+                if (c == '.' && pos < size && text[pos] == '.' && digit(word[word.length - 1]) && kind == TokenKind.FloatLiteral) kind = TokenKind.Invalid;
+                if (!hex && pos + 1 < size && text[pos] == '.' && digit(text[pos+1])) kind = TokenKind.Invalid;
+                if (kind == TokenKind.Invalid) {
+                    token.word = "invalid number";
+                    return;
+                }
+            } else {
+                pos++;
+                if (pos < size) {
+                    char next = text[pos];
+                    if ((next == '=' && (c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
+                         c == '<' || c == '>' || c == '=' || c == '!')) ||
+                        (next == c && (c == '+' || c == '-' || c == '&' || c == '|'))) pos++;
+                }
+                word = std.str.substring(text, start, pos);
+                kind = operatorKind(word);
+                if (kind == TokenKind.Invalid) {
+                    token.word = "illegal character";
+                    return;
+                }
+            }
+            col += pos - start;
+            cursor.pos = pos;
+            cursor.line = line;
+            cursor.col = col;
+            cursor.previous = kind;
+            token.kind = kind;
+            token.word = word;
+            token.endRow = line;
+            token.endColumn = col;
+            return;
+        }
+        token.kind = TokenKind.EOF;
+        token.word = "EOF";
+        token.row = line;
+        token.column = col;
+        token.endRow = line;
+        token.endColumn = col;
+    }
+
+    // END SHARED LEXER
+
+    void fail(State p, String message) {
+        if (p.error == "") p.error = message;
+    }
+
+    bool eat(State p, Token t[], TokenKind k) {
+        if (p.error != "" || t[p.at].kind != k) return false;
+        p.at++;
+        return true;
+    }
+
+    void need(State p, Token t[], TokenKind k) {
+        if (!eat(p, t, k)) fail(p, "expected " + tokenName(k));
+    }
+
+    int node(State p, Node a[], String tag) {
+        if (p.error != "") return 0;
+        p.count++;
+        a[p.count].tag = tag;
+        a[p.count].anchor = p.at;
+        return p.count;
+    }
+
+    void link(Node a[], int parent, int child) {
+        if (parent == 0 || child == 0) return;
+        int tail = a[parent].last;
+        if (tail == 0) a[parent].first = child;
+        else a[tail].sibling = child;
+        a[parent].last = child;
+    }
+
+    int leaf(State p, Node a[], String tag) {
+        int n = node(p, a, tag);
+        if (n != 0) p.at++;
+        return n;
+    }
+
+    int name(State p, Token t[], Node a[], String tag) {
+        if (t[p.at].kind != TokenKind.Id) fail(p, "expected identifier");
+        return leaf(p, a, tag);
+    }
+
+    int rank(TokenKind op) {
+        if (op == TokenKind.Or) return 1;
+        if (op == TokenKind.And) return 2;
+        if (op == TokenKind.EQ || op == TokenKind.NEQ) return 3;
+        if (op == TokenKind.LT || op == TokenKind.LTE || op == TokenKind.GT || op == TokenKind.GTE) return 4;
+        if (op == TokenKind.Add || op == TokenKind.Sub) return 5;
+        if (op == TokenKind.Mul || op == TokenKind.Div || op == TokenKind.Mod) return 6;
+        return 0;
+    }
+
+    int reference(State p, Token t[], Node a[]) {
+        int base = name(p, t, a, "Id");
+        if (p.error != "") return 0;
+        if (t[p.at - 1].word == "std" && t[p.at].kind == TokenKind.Dot && t[p.at + 1].kind == TokenKind.Id &&
+            t[p.at + 2].kind == TokenKind.Dot) {
+            p.at++;
+            String module = t[p.at].word;
+            if (module != "io" && module != "file" && module != "str") fail(p, "unknown standard module");
+            link(a, base, name(p, t, a, "Module"));
+            need(p, t, TokenKind.Dot);
+            link(a, base, name(p, t, a, "Function"));
+            if (t[p.at].kind != TokenKind.Lparen) fail(p, "expected call");
+        }
+        if (eat(p, t, TokenKind.Lparen)) {
+            a[base].tag = "Call";
+            if (!eat(p, t, TokenKind.Rparen)) {
+                link(a, base, expr(p, t, a, 1));
+                while (eat(p, t, TokenKind.Comma)) link(a, base, expr(p, t, a, 1));
+                need(p, t, TokenKind.Rparen);
+            }
+            return base;
+        }
+        int dimensions = 0;
+        while (dimensions < 2 && eat(p, t, TokenKind.Lbracket)) {
+            a[base].tag = "Index";
+            link(a, base, expr(p, t, a, 1));
+            need(p, t, TokenKind.Rbracket);
+            dimensions++;
+        }
+        if (dimensions < 2 && eat(p, t, TokenKind.Dot)) {
+            a[base].tag = "Member";
+            link(a, base, name(p, t, a, "Field"));
+        }
+        return base;
+    }
+
+    int primary(State p, Token t[], Node a[]) {
+        TokenKind k = t[p.at].kind;
+        if (k == TokenKind.Id) return reference(p, t, a);
+        if (k == TokenKind.Sub || k == TokenKind.Not) {
+            int prefix = leaf(p, a, "Unary");
+            link(a, prefix, expr(p, t, a, 7));
+            return prefix;
+        }
+        if (eat(p, t, TokenKind.Lparen)) {
+            int inner = expr(p, t, a, 1);
+            need(p, t, TokenKind.Rparen);
+            return inner;
+        }
+        if (k == TokenKind.Num || k == TokenKind.FloatLiteral || k == TokenKind.DoubleLiteral ||
+            k == TokenKind.CharLiteral || k == TokenKind.StringLiteral || k == TokenKind.True ||
+            k == TokenKind.False) return leaf(p, a, tokenName(k));
+        fail(p, "expected expression");
+        return 0;
+    }
+
+    // Precedence climbing. Equal ranks bind left; a second relation needs parentheses.
+    int expr(State p, Token t[], Node a[], int minimum) {
+        if (p.depth >= 128) fail(p, "expression nesting limit");
+        if (p.error != "") return 0;
+        p.depth++;
+        int left = primary(p, t, a);
+        bool relation = false;
+        while (p.error == "") {
+            int precedence = rank(t[p.at].kind);
+            if (precedence < minimum) break;
+            if (precedence == 4 && relation) {
+                fail(p, "chained comparison");
+                break;
+            }
+            relation = precedence == 4;
+            int op = leaf(p, a, "Binary");
+            link(a, op, left);
+            link(a, op, expr(p, t, a, precedence + 1));
+            left = op;
+        }
+        p.depth--;
+        return left;
+    }
+
+    int simple(State p, Token t[], Node a[]) {
+        int target = reference(p, t, a);
+        if (p.error != "" || a[target].tag == "Call") return target;
+        TokenKind k = t[p.at].kind;
+        if (k == TokenKind.Increment || k == TokenKind.Decrement) {
+            int change = leaf(p, a, "Update");
+            link(a, change, target);
+            return change;
+        }
+        if (k != TokenKind.Assign && k != TokenKind.AddAssign && k != TokenKind.SubAssign &&
+            k != TokenKind.MulAssign && k != TokenKind.DivAssign && k != TokenKind.ModAssign)
+            fail(p, "expected assignment or update");
+        int assignment = leaf(p, a, "Assign");
+        link(a, assignment, target);
+        link(a, assignment, expr(p, t, a, 1));
+        return assignment;
+    }
+
+    bool builtin(TokenKind k) {
+        return k == TokenKind.Int || k == TokenKind.Bool || k == TokenKind.Char ||
+               k == TokenKind.Float || k == TokenKind.Double || k == TokenKind.StringType;
+    }
+
+    // The type chain is separate from AST sibling links. Types precede their uses.
+    String declared(State p, Token t[], Node a[]) {
+        int i = p.types;
+        while (i != 0) {
+            if (t[a[i].anchor + 1].word == t[p.at].word) return a[i].tag;
+            i = a[i].priorType;
+        }
+        return "";
+    }
+
+    int declaration(State p, Token t[], Node a[], String role) {
+        TokenKind k = t[p.at].kind;
+        String type = "";
+        if (k == TokenKind.Id) type = declared(p, t, a);
+        if (!builtin(k) && type == "") fail(p, "expected type");
+        if (type == "Struct" && role == "FieldDecl") fail(p, "expected scalar field");
+        int decl = leaf(p, a, role);
+        link(a, decl, name(p, t, a, "Name"));
+        if (role == "FieldDecl") return decl;
+        int dims = 0;
+        while (dims < 2 && p.error == "" && t[p.at].kind == TokenKind.Lbracket) {
+            if (k == TokenKind.StringType || (type == "Struct" && dims > 0)) fail(p, "invalid array type");
+            int dim = leaf(p, a, "Dim");
+            if (role == "Local") link(a, dim, expr(p, t, a, 1));
+            need(p, t, TokenKind.Rbracket);
+            link(a, decl, dim);
+            dims++;
+        }
+        if (role == "Local" && type != "Struct" && dims == 0 && eat(p, t, TokenKind.Assign)) link(a, decl, expr(p, t, a, 1));
+        return decl;
+    }
+
+    int block(State p, Token t[], Node a[]) {
+        if (t[p.at].kind != TokenKind.Lbrace) fail(p, "expected Lbrace");
+        int body = leaf(p, a, "Block");
+        while (p.error == "" && t[p.at].kind != TokenKind.Rbrace && t[p.at].kind != TokenKind.EOF) {
+            if (builtin(t[p.at].kind) || (t[p.at].kind == TokenKind.Id && t[p.at + 1].kind == TokenKind.Id)) {
+                link(a, body, declaration(p, t, a, "Local"));
+                need(p, t, TokenKind.Semicolon);
+            } else link(a, body, statement(p, t, a));
+        }
+        need(p, t, TokenKind.Rbrace);
+        return body;
+    }
+
+    int statement(State p, Token t[], Node a[]) {
+        if (p.depth >= 128) fail(p, "statement nesting limit");
+        if (p.error != "") return 0;
+        p.depth++;
+        int result = statementBody(p, t, a);
+        p.depth--;
+        return result;
+    }
+
+    int statementBody(State p, Token t[], Node a[]) {
+        TokenKind k = t[p.at].kind;
+        if (k == TokenKind.Lbrace) return block(p, t, a);
+        if (k == TokenKind.Id) {
+            int action = simple(p, t, a);
+            need(p, t, TokenKind.Semicolon);
+            return action;
+        }
+        int stmt = leaf(p, a, tokenName(k));
+        if (k == TokenKind.If || k == TokenKind.While) {
+            need(p, t, TokenKind.Lparen);
+            link(a, stmt, expr(p, t, a, 1));
+            need(p, t, TokenKind.Rparen);
+            link(a, stmt, statement(p, t, a));
+            if (k == TokenKind.If && eat(p, t, TokenKind.Else)) link(a, stmt, statement(p, t, a));
+            return stmt;
+        }
+        if (k == TokenKind.For) {
+            need(p, t, TokenKind.Lparen);
+            if (t[p.at].kind == TokenKind.Semicolon) link(a, stmt, node(p, a, "Empty"));
+            else if (builtin(t[p.at].kind) || (t[p.at].kind == TokenKind.Id && declared(p, t, a) == "Enum")) {
+                if (t[p.at + 1].kind != TokenKind.Id) fail(p, "expected variable name in for initializer");
+                else if (t[p.at + 2].kind == TokenKind.Lbracket) fail(p, "expected scalar variable in for initializer");
+                else link(a, stmt, declaration(p, t, a, "Local"));
+            } else if (t[p.at].kind == TokenKind.Id) link(a, stmt, simple(p, t, a));
+            else fail(p, "expected declaration, assignment, call or semicolon in for initializer");
+            need(p, t, TokenKind.Semicolon);
+            if (t[p.at].kind == TokenKind.Semicolon) link(a, stmt, node(p, a, "Empty"));
+            else link(a, stmt, expr(p, t, a, 1));
+            need(p, t, TokenKind.Semicolon);
+            if (t[p.at].kind == TokenKind.Rparen) link(a, stmt, node(p, a, "Empty"));
+            else link(a, stmt, simple(p, t, a));
+            need(p, t, TokenKind.Rparen);
+            link(a, stmt, statement(p, t, a));
+            return stmt;
+        }
+        if (k == TokenKind.Return) {
+            if (t[p.at].kind != TokenKind.Semicolon) link(a, stmt, expr(p, t, a, 1));
+        } else if (k == TokenKind.Printf || k == TokenKind.PrintLine) {
+            need(p, t, TokenKind.Lparen);
+            if (k == TokenKind.Printf) {
+                if (t[p.at].kind != TokenKind.StringLiteral) fail(p, "expected format string");
+                link(a, stmt, leaf(p, a, "StringLiteral"));
+                while (eat(p, t, TokenKind.Comma)) link(a, stmt, expr(p, t, a, 1));
+            }
+            need(p, t, TokenKind.Rparen);
+        } else if (k != TokenKind.Break && k != TokenKind.Continue) {
+            p.at--;
+            fail(p, "expected statement");
+        }
+        need(p, t, TokenKind.Semicolon);
+        return stmt;
+    }
+
+    void definitions(State p, Token t[], Node a[], int root) {
+        while (p.error == "" && t[p.at].kind == TokenKind.Id && t[p.at + 1].kind == TokenKind.Id &&
+               t[p.at + 2].kind == TokenKind.Lbrace && (t[p.at].word == "struct" || t[p.at].word == "enum")) {
+            bool record = t[p.at].word == "struct";
+            int def = leaf(p, a, "Enum");
+            if (record) a[def].tag = "Struct";
+            link(a, root, def);
+            if (declared(p, t, a) != "") fail(p, "duplicate type");
+            link(a, def, name(p, t, a, "Name"));
+            need(p, t, TokenKind.Lbrace);
+            if (record) {
+                if (t[p.at].kind == TokenKind.Rbrace) fail(p, "expected field");
+                while (p.error == "" && t[p.at].kind != TokenKind.Rbrace) {
+                    link(a, def, declaration(p, t, a, "FieldDecl"));
+                    need(p, t, TokenKind.Semicolon);
+                }
+            } else {
+                link(a, def, name(p, t, a, "Constant"));
+                while (eat(p, t, TokenKind.Comma) && t[p.at].kind != TokenKind.Rbrace)
+                    link(a, def, name(p, t, a, "Constant"));
+            }
+            need(p, t, TokenKind.Rbrace);
+            eat(p, t, TokenKind.Semicolon);
+            a[def].priorType = p.types;
+            p.types = def;
+        }
+    }
+
+    int method(State p, Token t[], Node a[]) {
+        TokenKind k = t[p.at].kind;
+        if (!builtin(k) && k != TokenKind.Void && !(k == TokenKind.Id && declared(p, t, a) == "Enum")) fail(p, "expected return type");
+        int fn = leaf(p, a, "Method");
+        if (t[p.at].kind == TokenKind.Main) link(a, fn, leaf(p, a, "Name"));
+        else link(a, fn, name(p, t, a, "Name"));
+        need(p, t, TokenKind.Lparen);
+        if (!eat(p, t, TokenKind.Rparen)) {
+            link(a, fn, declaration(p, t, a, "Param"));
+            while (eat(p, t, TokenKind.Comma)) link(a, fn, declaration(p, t, a, "Param"));
+            need(p, t, TokenKind.Rparen);
+        }
+        link(a, fn, block(p, t, a));
+        return fn;
+    }
+
+    int program(State p, Token t[], Node a[]) {
+        int root = node(p, a, "Program");
+        definitions(p, t, a, root);
+        if (t[p.at].kind != TokenKind.Class) fail(p, "expected Class");
+        int cls = leaf(p, a, "Class");
+        link(a, root, cls);
+        link(a, cls, name(p, t, a, "Name"));
+        need(p, t, TokenKind.Lbrace);
+        definitions(p, t, a, cls);
+        while (p.error == "" && t[p.at].kind != TokenKind.Rbrace && t[p.at].kind != TokenKind.EOF)
+            link(a, cls, method(p, t, a));
+        need(p, t, TokenKind.Rbrace);
+        if (t[p.at].kind != TokenKind.EOF) fail(p, "expected EOF");
+        return root;
+    }
+
+    // Serialize the tree without recursing over long left-associative expressions.
+    void dump(State p, Token t[], Node a[], int root) {
+        printf("AST root=%d nodes=%d tokens=%d\n", root, p.count, p.at);
+        int i;
+        for (i = 1; i <= p.count; i++) {
+            int j = a[i].anchor;
+            printf("%d %s %d %d %d:%d %s\n", i, a[i].tag, a[i].first, a[i].sibling,
+                   t[j].row, t[j].column, display(t[j]));
+        }
+    }
+
+    void main() {
+        String text = std.file.readText("Parser.lemon");
+        Cursor cursor;
+        init(cursor);
+        Token tokens[text.length + 1];
+        int n = 0;
+        while (true) {
+            nextToken(text, cursor, tokens[n]);
+            if (tokens[n].kind == TokenKind.Invalid) {
+                printf("LEX ERROR %d:%d %s\n", tokens[n].row, tokens[n].column, tokens[n].word);
+                return;
+            }
+            if (tokens[n].kind == TokenKind.EOF) break;
+            n++;
+        }
+        State p;
+        // Each node owns a token except Program and omitted for clauses.
+        Node tree[n + 2];
+        int root = program(p, tokens, tree);
+        if (p.error != "") {
+            printf("ERROR %d:%d %s\n", tokens[p.at].row, tokens[p.at].column, p.error);
+            return;
+        }
+        dump(p, tokens, tree, root);
+    }
+}

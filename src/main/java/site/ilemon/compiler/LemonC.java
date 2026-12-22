@@ -251,6 +251,7 @@ public class LemonC {
         }
 
         LemonVm vm = new LemonVm(script);
+        vm.setTextReader(site.ilemon.runtime.LemonFiles::readText);
         if (options.instructionLimit != null) {
             vm.setInstructionLimit(options.instructionLimit.longValue());
         }

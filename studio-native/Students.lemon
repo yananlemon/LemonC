@@ -1,0 +1,30 @@
+class Students {
+    struct Student {
+        String name;
+        int age;
+        double score;
+    }
+
+    void award(Student s) {
+        s.score += 2.5;
+    }
+
+    double total(Student list[]) {
+        double sum = 0.0;
+        int i;
+        for (i = 0; i < list.length; i++) {
+            sum += list[i].score;
+        }
+        return sum;
+    }
+
+    void main() {
+        Student students[2];
+        students[0].name = "Lemon";
+        students[0].age = 18;
+        students[0].score = 90.0;
+        students[1].score = 80.0;
+        award(students[0]);
+        printf("%s %d %f", students[0].name, students[0].age, total(students));
+    }
+}

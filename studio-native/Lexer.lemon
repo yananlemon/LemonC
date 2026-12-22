@@ -1,0 +1,397 @@
+class Lexer {
+    enum TokenKind {
+        Invalid, EOF, Class, Main, Void, Char,
+        CharLiteral, StringType, Int, Float, Double, Bool,
+        While, For, True, False, If, Else,
+        Printf, Return, Break, Continue, Add, Sub,
+        Mul, Div, Mod, Increment, Decrement, AddAssign,
+        SubAssign, MulAssign, DivAssign, ModAssign, LT, GT,
+        LTE, GTE, EQ, NEQ, And, Or,
+        Not, Lbrace, Rbrace, Lparen, Rparen, Lbracket,
+        Rbracket, Semicolon, Comma, Dot, Id, Num,
+        FloatLiteral, DoubleLiteral, StringLiteral, Assign, PrintLine
+    }
+
+    struct Cursor {
+        int pos;
+        int line;
+        int col;
+        TokenKind previous;
+    }
+
+    struct Token {
+        TokenKind kind;
+        String word;
+        int row;
+        int column;
+        int endRow;
+        int endColumn;
+    }
+
+    String tokenName(TokenKind kind) {
+        if (kind == TokenKind.EOF) return "EOF";
+        if (kind == TokenKind.Class) return "Class";
+        if (kind == TokenKind.Main) return "Main";
+        if (kind == TokenKind.Void) return "Void";
+        if (kind == TokenKind.Char) return "Char";
+        if (kind == TokenKind.CharLiteral) return "CharLiteral";
+        if (kind == TokenKind.StringType) return "StringType";
+        if (kind == TokenKind.Int) return "Int";
+        if (kind == TokenKind.Float) return "Float";
+        if (kind == TokenKind.Double) return "Double";
+        if (kind == TokenKind.Bool) return "Bool";
+        if (kind == TokenKind.While) return "While";
+        if (kind == TokenKind.For) return "For";
+        if (kind == TokenKind.True) return "True";
+        if (kind == TokenKind.False) return "False";
+        if (kind == TokenKind.If) return "If";
+        if (kind == TokenKind.Else) return "Else";
+        if (kind == TokenKind.Printf) return "Printf";
+        if (kind == TokenKind.Return) return "Return";
+        if (kind == TokenKind.Break) return "Break";
+        if (kind == TokenKind.Continue) return "Continue";
+        if (kind == TokenKind.Add) return "Add";
+        if (kind == TokenKind.Sub) return "Sub";
+        if (kind == TokenKind.Mul) return "Mul";
+        if (kind == TokenKind.Div) return "Div";
+        if (kind == TokenKind.Mod) return "Mod";
+        if (kind == TokenKind.Increment) return "Increment";
+        if (kind == TokenKind.Decrement) return "Decrement";
+        if (kind == TokenKind.AddAssign) return "AddAssign";
+        if (kind == TokenKind.SubAssign) return "SubAssign";
+        if (kind == TokenKind.MulAssign) return "MulAssign";
+        if (kind == TokenKind.DivAssign) return "DivAssign";
+        if (kind == TokenKind.ModAssign) return "ModAssign";
+        if (kind == TokenKind.LT) return "LT";
+        if (kind == TokenKind.GT) return "GT";
+        if (kind == TokenKind.LTE) return "LTE";
+        if (kind == TokenKind.GTE) return "GTE";
+        if (kind == TokenKind.EQ) return "EQ";
+        if (kind == TokenKind.NEQ) return "NEQ";
+        if (kind == TokenKind.And) return "And";
+        if (kind == TokenKind.Or) return "Or";
+        if (kind == TokenKind.Not) return "Not";
+        if (kind == TokenKind.Lbrace) return "Lbrace";
+        if (kind == TokenKind.Rbrace) return "Rbrace";
+        if (kind == TokenKind.Lparen) return "Lparen";
+        if (kind == TokenKind.Rparen) return "Rparen";
+        if (kind == TokenKind.Lbracket) return "Lbracket";
+        if (kind == TokenKind.Rbracket) return "Rbracket";
+        if (kind == TokenKind.Semicolon) return "Semicolon";
+        if (kind == TokenKind.Comma) return "Comma";
+        if (kind == TokenKind.Dot) return "Dot";
+        if (kind == TokenKind.Id) return "Id";
+        if (kind == TokenKind.Num) return "Num";
+        if (kind == TokenKind.FloatLiteral) return "FloatLiteral";
+        if (kind == TokenKind.DoubleLiteral) return "DoubleLiteral";
+        if (kind == TokenKind.StringLiteral) return "StringLiteral";
+        if (kind == TokenKind.Assign) return "Assign";
+        if (kind == TokenKind.PrintLine) return "PrintLine";
+        return "Invalid";
+    }
+
+    // Offsets count UTF-16 units. Token ends are exclusive.
+    TokenKind keyword(String word) {
+        if (word == "class") return TokenKind.Class;
+        if (word == "main") return TokenKind.Main;
+        if (word == "true") return TokenKind.True;
+        if (word == "false") return TokenKind.False;
+        if (word == "void") return TokenKind.Void;
+        if (word == "String") return TokenKind.StringType;
+        if (word == "char") return TokenKind.Char;
+        if (word == "int") return TokenKind.Int;
+        if (word == "bool") return TokenKind.Bool;
+        if (word == "float") return TokenKind.Float;
+        if (word == "double") return TokenKind.Double;
+        if (word == "if") return TokenKind.If;
+        if (word == "else") return TokenKind.Else;
+        if (word == "while") return TokenKind.While;
+        if (word == "for") return TokenKind.For;
+        if (word == "printf") return TokenKind.Printf;
+        if (word == "printLine") return TokenKind.PrintLine;
+        if (word == "return") return TokenKind.Return;
+        if (word == "break") return TokenKind.Break;
+        if (word == "continue") return TokenKind.Continue;
+        return TokenKind.Id;
+    }
+
+    TokenKind operatorKind(String word) {
+        if (word == "+") return TokenKind.Add;
+        if (word == "-") return TokenKind.Sub;
+        if (word == "*") return TokenKind.Mul;
+        if (word == "/") return TokenKind.Div;
+        if (word == "%") return TokenKind.Mod;
+        if (word == "++") return TokenKind.Increment;
+        if (word == "--") return TokenKind.Decrement;
+        if (word == "+=") return TokenKind.AddAssign;
+        if (word == "-=") return TokenKind.SubAssign;
+        if (word == "*=") return TokenKind.MulAssign;
+        if (word == "/=") return TokenKind.DivAssign;
+        if (word == "%=") return TokenKind.ModAssign;
+        if (word == "<") return TokenKind.LT;
+        if (word == ">") return TokenKind.GT;
+        if (word == "<=") return TokenKind.LTE;
+        if (word == ">=") return TokenKind.GTE;
+        if (word == "==") return TokenKind.EQ;
+        if (word == "!=") return TokenKind.NEQ;
+        if (word == "&&") return TokenKind.And;
+        if (word == "||") return TokenKind.Or;
+        if (word == "!") return TokenKind.Not;
+        if (word == "{") return TokenKind.Lbrace;
+        if (word == "}") return TokenKind.Rbrace;
+        if (word == "(") return TokenKind.Lparen;
+        if (word == ")") return TokenKind.Rparen;
+        if (word == "[") return TokenKind.Lbracket;
+        if (word == "]") return TokenKind.Rbracket;
+        if (word == ";") return TokenKind.Semicolon;
+        if (word == ",") return TokenKind.Comma;
+        if (word == ".") return TokenKind.Dot;
+        if (word == "=") return TokenKind.Assign;
+        return TokenKind.Invalid;
+    }
+
+    bool digit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    int hexValue(char c) {
+        if (digit(c)) return c - '0';
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        return -1;
+    }
+
+    bool identifierStart(char c) {
+        return c == '_' || std.str.isLetter(c);
+    }
+
+    bool identifierPart(char c) {
+        return identifierStart(c) || std.str.isDigit(c);
+    }
+
+    bool integerFits(String word, int base, int offset) {
+        int n = 0;
+        int i;
+        for (i = offset; i < word.length; i++) {
+            int d = hexValue(word[i]);
+            if (d < 0 || d >= base || n > (2147483647 - d) / base) return false;
+            n = n * base + d;
+        }
+        return true;
+    }
+
+    String decodeEscape(char c) {
+        if (c == 'n') return "\n";
+        if (c == 't') return "\t";
+        if (c == 'r') return "\r";
+        if (c == '\\') return "\\";
+        if (c == '"') return "\"";
+        if (c == '\'') return "'";
+        return "";
+    }
+
+    // Only the display format escapes control characters. Parsers receive decoded values.
+    String display(Token token) {
+        String value = token.word;
+        if (token.kind != TokenKind.StringLiteral && token.kind != TokenKind.CharLiteral) return value;
+        String result = "";
+        int i;
+        for (i = 0; i < value.length; i++) {
+            char c = value[i];
+            if (c == '\n') result = result + "\\n";
+            else if (c == '\t') result = result + "\\t";
+            else if (c == '\r') result = result + "\\r";
+            else if (c == '\\') result = result + "\\\\";
+            else result = result + std.str.substring(value, i, i + 1);
+        }
+        return result;
+    }
+
+    void init(Cursor cursor) {
+        cursor.pos = 0;
+        cursor.line = 1;
+        cursor.col = 1;
+        cursor.previous = TokenKind.Invalid;
+    }
+
+    // Invalid and EOF are terminal. For Invalid, word holds the diagnostic.
+    void nextToken(String text, Cursor cursor, Token token) {
+        int size = text.length;
+        int pos = cursor.pos;
+        int line = cursor.line;
+        int col = cursor.col;
+        TokenKind previous = cursor.previous;
+        if (pos == 0 && size > 0 && text[0] == 65279) pos++;
+        while (pos < size) {
+            char c = text[pos];
+            int start = pos;
+            int row = line;
+            int column = col;
+            TokenKind kind = TokenKind.Invalid;
+            String word = "";
+            token.row = row;
+            token.column = column;
+            token.kind = TokenKind.Invalid;
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                pos++;
+                if (c == '\n') {
+                    line++;
+                    col = 1;
+                } else col++;
+                continue;
+            }
+            if (c == '/' && pos + 1 < size && text[pos + 1] == '/') {
+                while (pos < size && text[pos] != '\n') pos++;
+                col += pos - start;
+                continue;
+            }
+            if (c == '/' && pos + 1 < size && text[pos + 1] == '*') {
+                pos += 2;
+                col += 2;
+                while (pos < size && !(pos + 1 < size && text[pos] == '*' && text[pos + 1] == '/')) {
+                    if (text[pos] == '\n') {
+                        line++;
+                        col = 1;
+                    } else col++;
+                    pos++;
+                }
+                if (pos == size) {
+                    token.word = "unclosed comment";
+                    return;
+                }
+                pos += 2;
+                col += 2;
+                continue;
+            }
+            if (identifierStart(c)) {
+                pos++;
+                while (pos < size && identifierPart(text[pos])) pos++;
+                word = std.str.substring(text, start, pos);
+                kind = keyword(word);
+            } else if (c == '"' || c == '\'') {
+                pos++;
+                int units = 0;
+                while (pos < size && text[pos] != c) {
+                    char ch = text[pos];
+                    if (ch == '\r' || ch == '\n' || ch == 0) break;
+                    if (ch == '\\') {
+                        pos++;
+                        if (pos == size || text[pos] == '\n' || text[pos] == '\r' || text[pos] == 0) break;
+                        String escaped = decodeEscape(text[pos]);
+                        if (escaped == "" || (c == '"' && text[pos] == '\'')) {
+                            token.word = "invalid escape";
+                            token.column = column + pos - start;
+                            return;
+                        }
+                        word = word + escaped;
+                    } else word = word + std.str.substring(text, pos, pos + 1);
+                    pos++;
+                    units++;
+                }
+                if (pos == size || text[pos] != c || (c == '\'' && units != 1)) {
+                    token.word = "invalid literal";
+                    return;
+                }
+                pos++;
+                kind = TokenKind.StringLiteral;
+                if (c == '\'') kind = TokenKind.CharLiteral;
+            } else if (digit(c) || (c == '.' && pos + 1 < size && digit(text[pos + 1]))) {
+                kind = TokenKind.Num;
+                bool hex = c == '0' && pos + 1 < size && (text[pos + 1] == 'x' || text[pos + 1] == 'X');
+                if (hex) {
+                    pos += 2;
+                    while (pos < size && hexValue(text[pos]) >= 0) pos++;
+                    if (pos == start + 2) kind = TokenKind.Invalid;
+                } else {
+                    while (pos < size && digit(text[pos])) pos++;
+                    if (pos < size && text[pos] == '.') {
+                        kind = TokenKind.FloatLiteral;
+                        pos++;
+                        while (pos < size && digit(text[pos])) pos++;
+                    }
+                    if (pos < size && (text[pos] == 'e' || text[pos] == 'E')) {
+                        kind = TokenKind.DoubleLiteral;
+                        pos++;
+                        if (pos < size && (text[pos] == '+' || text[pos] == '-')) pos++;
+                        if (pos == size || !digit(text[pos])) {
+                            token.word = "invalid exponent";
+                            return;
+                        }
+                        while (pos < size && digit(text[pos])) pos++;
+                    }
+                    if (pos < size && (text[pos] == 'f' || text[pos] == 'F')) {
+                        kind = TokenKind.FloatLiteral;
+                        pos++;
+                    } else if (pos < size && (text[pos] == 'd' || text[pos] == 'D')) {
+                        kind = TokenKind.DoubleLiteral;
+                        pos++;
+                    }
+                }
+                word = std.str.substring(text, start, pos);
+                if (kind == TokenKind.Num) {
+                    int base = 10;
+                    int offset = 0;
+                    if (hex) {
+                        base = 16;
+                        offset = 2;
+                    } else if (c == '0' && word.length > 1) base = 8;
+                    if (!integerFits(word, base, offset) && !(previous == TokenKind.Sub && word == "2147483648")) kind = TokenKind.Invalid;
+                }
+                if (pos < size && identifierPart(text[pos])) kind = TokenKind.Invalid;
+                if (c == '.' && pos < size && text[pos] == '.' && digit(word[word.length - 1]) && kind == TokenKind.FloatLiteral) kind = TokenKind.Invalid;
+                if (!hex && pos + 1 < size && text[pos] == '.' && digit(text[pos+1])) kind = TokenKind.Invalid;
+                if (kind == TokenKind.Invalid) {
+                    token.word = "invalid number";
+                    return;
+                }
+            } else {
+                pos++;
+                if (pos < size) {
+                    char next = text[pos];
+                    if ((next == '=' && (c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
+                         c == '<' || c == '>' || c == '=' || c == '!')) ||
+                        (next == c && (c == '+' || c == '-' || c == '&' || c == '|'))) pos++;
+                }
+                word = std.str.substring(text, start, pos);
+                kind = operatorKind(word);
+                if (kind == TokenKind.Invalid) {
+                    token.word = "illegal character";
+                    return;
+                }
+            }
+            col += pos - start;
+            cursor.pos = pos;
+            cursor.line = line;
+            cursor.col = col;
+            cursor.previous = kind;
+            token.kind = kind;
+            token.word = word;
+            token.endRow = line;
+            token.endColumn = col;
+            return;
+        }
+        token.kind = TokenKind.EOF;
+        token.word = "EOF";
+        token.row = line;
+        token.column = col;
+        token.endRow = line;
+        token.endColumn = col;
+    }
+
+    void main() {
+        String text = std.file.readText("Lexer.lemon");
+        Cursor cursor;
+        Token token;
+        init(cursor);
+        while (true) {
+            nextToken(text, cursor, token);
+            if (token.kind == TokenKind.Invalid) {
+                printf("ERROR %d:%d %s\n", token.row, token.column, token.word);
+                return;
+            }
+            printf("%d:%d-%d:%d %s %s\n", token.row, token.column, token.endRow, token.endColumn,
+                   tokenName(token.kind), display(token));
+            if (token.kind == TokenKind.EOF) return;
+        }
+    }
+}

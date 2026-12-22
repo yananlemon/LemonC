@@ -43,8 +43,8 @@ public final class TypedAst {
 
     public static final class Type {
         public enum Kind {
-            CHAR, CHAR_ARRAY, INT, FLOAT, DOUBLE, BOOL, STRING, VOID,
-            INT_ARRAY, FLOAT_ARRAY, DOUBLE_ARRAY, BOOL_ARRAY,
+            ENUM, ENUM_ARRAY, CHAR, CHAR_ARRAY, INT, FLOAT, DOUBLE, BOOL, STRING, VOID,
+            INT_ARRAY, FLOAT_ARRAY, DOUBLE_ARRAY, BOOL_ARRAY, STRING_ARRAY,
             ERROR
         }
 
@@ -60,14 +60,25 @@ public final class TypedAst {
         private final Kind kind;
         private final int arraySize;
 
+        private final String enumName;
+
+        public static Type enumeration(String name, boolean array, int size) {
+            return new Type(array ? Kind.ENUM_ARRAY : Kind.ENUM, size, Objects.requireNonNull(name));
+        }
+
         private Type(Kind kind, int arraySize) {
+            this(kind, arraySize, null);
+        }
+
+        private Type(Kind kind, int arraySize, String enumName) {
+            this.enumName = enumName;
             this.kind = Objects.requireNonNull(kind, "kind");
             this.arraySize = arraySize;
         }
 
         public static Type array(Kind kind, int size) {
             if (kind != Kind.CHAR_ARRAY && kind != Kind.INT_ARRAY && kind != Kind.FLOAT_ARRAY
-                    && kind != Kind.DOUBLE_ARRAY && kind != Kind.BOOL_ARRAY) {
+                    && kind != Kind.DOUBLE_ARRAY && kind != Kind.STRING_ARRAY && kind != Kind.BOOL_ARRAY) {
                 throw new IllegalArgumentException("not an array type: " + kind);
             }
             if (size < -1) {
@@ -97,12 +108,13 @@ public final class TypedAst {
         }
 
         public boolean isArray() {
-            return kind == Kind.CHAR_ARRAY || kind == Kind.INT_ARRAY || kind == Kind.FLOAT_ARRAY
-                    || kind == Kind.DOUBLE_ARRAY || kind == Kind.BOOL_ARRAY;
+            return kind == Kind.ENUM_ARRAY || kind == Kind.CHAR_ARRAY || kind == Kind.INT_ARRAY || kind == Kind.FLOAT_ARRAY
+                    || kind == Kind.DOUBLE_ARRAY || kind == Kind.STRING_ARRAY || kind == Kind.BOOL_ARRAY;
         }
 
         public Type elementType() {
             switch (kind) {
+                case ENUM_ARRAY: return enumeration(enumName, false, -1);
                 case CHAR_ARRAY: return CHAR;
                 case INT_ARRAY:
                     return INT;
@@ -110,7 +122,8 @@ public final class TypedAst {
                     return FLOAT;
                 case DOUBLE_ARRAY:
                     return DOUBLE;
-                case BOOL_ARRAY:
+                case STRING_ARRAY: return STRING;
+            case BOOL_ARRAY:
                     return BOOL;
                 default:
                     return ERROR;
@@ -126,17 +139,19 @@ public final class TypedAst {
                 return false;
             }
             Type that = (Type) other;
-            return kind == that.kind && arraySize == that.arraySize;
+            return kind == that.kind && arraySize == that.arraySize && Objects.equals(enumName, that.enumName);
         }
 
         @Override
         public int hashCode() {
-            return 31 * kind.hashCode() + arraySize;
+            return 31 * kind.hashCode() + arraySize + Objects.hashCode(enumName);
         }
 
         @Override
         public String toString() {
             switch (kind) {
+                case ENUM: return enumName;
+                case ENUM_ARRAY: return enumName + "[]";
                 case CHAR: return "char";
                 case CHAR_ARRAY: return "char[]";
                 case INT:
@@ -157,6 +172,7 @@ public final class TypedAst {
                     return "float[]";
                 case DOUBLE_ARRAY:
                     return "double[]";
+                case STRING_ARRAY: return "String[]";
                 case BOOL_ARRAY:
                     return "bool[]";
                 default:
@@ -799,7 +815,11 @@ public final class TypedAst {
             this(value, rawValue, SourceSpan.line(lineNumber));
         }
         public IntLiteral(int value, String rawValue, SourceSpan sourceSpan) {
-            super(Type.INT, sourceSpan);
+            this(Type.INT, value, rawValue, sourceSpan);
+        }
+        public IntLiteral(Type type, int value, String rawValue, SourceSpan sourceSpan) {
+            super(type, sourceSpan);
+            if (type != Type.INT && type.getKind() != Type.Kind.ENUM) throw new IllegalArgumentException("Invalid ordinal type");
             this.value = value;
             this.rawValue = rawValue == null ? String.valueOf(value) : rawValue;
         }

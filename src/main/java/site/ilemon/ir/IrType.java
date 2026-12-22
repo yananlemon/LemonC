@@ -12,7 +12,7 @@ public enum IrType {
     INT_ARRAY,
     FLOAT_ARRAY,
     DOUBLE_ARRAY,
-    BOOL_ARRAY,
+    BOOL_ARRAY, STRING_ARRAY,
     VOID;
 
     public boolean isNumeric() {
@@ -21,7 +21,7 @@ public enum IrType {
 
     public boolean isArray() {
         return this == INT_ARRAY || this == FLOAT_ARRAY
-                || this == DOUBLE_ARRAY || this == BOOL_ARRAY;
+                || this == DOUBLE_ARRAY || this == STRING_ARRAY || this == BOOL_ARRAY;
     }
 
     public IrType elementType() {
@@ -32,6 +32,7 @@ public enum IrType {
                 return FLOAT;
             case DOUBLE_ARRAY:
                 return DOUBLE;
+            case STRING_ARRAY: return STRING;
             case BOOL_ARRAY:
                 return BOOL;
             default:

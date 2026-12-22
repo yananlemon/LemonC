@@ -8,6 +8,9 @@ import site.ilemon.lexer.TokenKind;
 import site.ilemon.exception.ParseException;
 import site.ilemon.source.SourceSpan;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.List;
 
 import static site.ilemon.lexer.TokenKind.Num;
 
@@ -175,6 +178,7 @@ public class Parser {
 	// <mainClass> -> class <name> { <methodList>}
 	private Ast.MainClass.MainClassSingle parseMainClass() {
 		Ast.MainClass.MainClassSingle mainClass = null;
+        parseTypeDeclarations();
 		Token start = match(TokenKind.Class);
 		String className = consumeName("类名", false).getLexeme();
 		// 检查class名称是否一致
@@ -182,7 +186,16 @@ public class Parser {
 			this.error(String.format("类名 '%s' 与文件名 '%s' 不一致", className, lexer.getClassName()));
 		}
 		match(TokenKind.Lbrace);
-		ArrayList<Ast.Method.Base> methods = parseMethodList();
+        parseTypeDeclarations();
+        ArrayList<Ast.Method.Base> methods = parseMethodList();
+        for (RecordCall call : recordCalls) {
+            List<String> expected = signatures.get(call.token.getLexeme());
+            if (expected != null && !expected.equals(call.types)
+                    && (hasRecord(expected) || hasRecord(call.types))) {
+                look = call.token;
+                throw syntaxError("结构体参数类型或维度不匹配: " + look.getLexeme());
+            }
+        }
 		match(TokenKind.Rbrace);
 		mainClass = located(new Ast.MainClass.MainClassSingle(className, methods), start);
 		match(TokenKind.EOF);
@@ -225,7 +238,11 @@ public class Parser {
 		String methodName = methodNameToken.getLexeme();
 		int lineNumber = methodNameToken.getLineNumber();
 		match(TokenKind.Lparen);
-			ArrayList<Ast.Declare.Base> inputParams = parseInputParams();
+        matrices.clear();
+        records.clear();
+        parameterTypes = new ArrayList<>();
+        signatures.put(methodName, parameterTypes);
+        ArrayList<Ast.Declare.Base> inputParams = parseInputParams();
 		match(TokenKind.Rparen);
 		match(TokenKind.Lbrace);
 		ArrayList<Ast.Stmt.Base> stmts = parseBlockItems();
@@ -244,7 +261,216 @@ public class Parser {
 	}
 
 	// <localDecl> -> type id ("[" num "]")? ("=" expr)? ";"
-	private Ast.Stmt.VarDecl parseLocalDeclaration() {
+    // A record is passed as an offset (or array length) and shared typed field arrays.
+    // Keep the source signature separately so equal layouts cannot alias distinct types.
+    private static final class RecordBinding {
+        String type, name;
+        boolean array;
+        String field(String name) { return this.name + "$" + type + "$" + name; }
+    }
+    private static final class RecordCall {
+        final Token token;
+        final List<String> types = new ArrayList<>();
+        RecordCall(Token token) { this.token = token; }
+    }
+    private final Map<String,Map<String,Ast.Type.Base>> structs = new LinkedHashMap<>();
+    private final Map<String,RecordBinding> records = new LinkedHashMap<>();
+    private final Map<String,List<String>> signatures = new LinkedHashMap<>();
+    private final List<RecordCall> recordCalls = new ArrayList<>();
+    private List<String> parameterTypes;
+    private final Map<Ast.Expr.Base,RecordBinding> whole = new java.util.IdentityHashMap<>();
+
+    private boolean hasRecord(List<String> types) {
+        for (String type : types) if (!type.isEmpty()) return true;
+        return false;
+    }
+    private boolean isStruct() { return look.getKind()==TokenKind.Id && "struct".equals(look.getLexeme()); }
+    private boolean isRecordType() { return look.getKind()==TokenKind.Id && structs.containsKey(look.getLexeme()); }
+
+    private final Map<String, Map<String, Integer>> enums = new LinkedHashMap<>();
+
+    // Like struct, enum is contextual so existing identifiers remain valid.
+    private void parseTypeDeclarations() {
+        while (isStruct() || (look.getKind() == TokenKind.Id && "enum".equals(look.getLexeme())
+                && lexer.lookahead(1).getKind() == TokenKind.Id && lexer.lookahead(2) != null
+                && lexer.lookahead(2).getKind() == TokenKind.Lbrace)) {
+            if (isStruct()) parseStruct();
+            else parseEnum();
+        }
+    }
+
+    private void parseEnum() {
+        move();
+        String name = look.getLexeme();
+        if (structs.containsKey(name) || enums.containsKey(name) || "struct".equals(name) || "enum".equals(name))
+            throw syntaxError("重复或保留的类型名 " + name);
+        match(TokenKind.Id);
+        match(TokenKind.Lbrace);
+        Map<String, Integer> members = new LinkedHashMap<>();
+        do {
+            String member = look.getLexeme();
+            if (members.containsKey(member)) throw syntaxError("重复枚举成员 " + name + "." + member);
+            match(TokenKind.Id);
+            members.put(member, members.size());
+            if (look.getKind() != TokenKind.Comma) break;
+            move();
+        } while (look.getKind() != TokenKind.Rbrace);
+        match(TokenKind.Rbrace);
+        if (look.getKind() == TokenKind.Semicolon) move();
+        enums.put(name, members);
+    }
+
+    private Ast.Expr.Base parseEnumLiteral(Token type) {
+        move();
+        match(TokenKind.Dot);
+        String name = type.getLexeme();
+        String member = look.getLexeme();
+        Integer ordinal = enums.get(name).get(member);
+        if (ordinal == null) throw syntaxError("未知枚举成员 " + name + "." + member);
+        match(TokenKind.Id);
+        return located(new Ast.Expr.EnumLiteral(name, member, ordinal, type.getLineNumber()), type);
+    }
+
+    private void parseStruct() {
+        move();
+        String name = consumeName("结构体名", false).getLexeme();
+        if (structs.containsKey(name) || enums.containsKey(name)) throw syntaxError("重复定义结构体 " + name);
+        Map<String,Ast.Type.Base> fields = new LinkedHashMap<>();
+        match(TokenKind.Lbrace);
+        while (isTypeToken(look.getKind())) {
+            Ast.Type.Base fieldType = parseType();
+            String field = consumeName("字段名", false).getLexeme();
+            if (fields.put(field,fieldType)!=null) throw syntaxError("重复字段 " + field);
+            match(TokenKind.Semicolon);
+        }
+        if (fields.isEmpty()) throw syntaxError("结构体至少需要一个标量字段");
+        match(TokenKind.Rbrace);
+        if (look.getKind()==TokenKind.Semicolon) move();
+        structs.put(name, fields);
+    }
+
+    private Ast.Expr.Base literal(Token t, String value) {
+        return located(new Ast.Expr.IntLiteral(value,t.getLineNumber()),t.getSourceSpan());
+    }
+
+    private void parseRecordBinding(List<Ast.Stmt.Base> body, List<Ast.Declare.Base> formals) {
+        RecordBinding b = new RecordBinding();
+        Token start = look;
+        b.type = look.getLexeme(); move();
+        Token id = consumeName("结构体变量名",false);
+        int line = id.getLineNumber();
+        b.name = id.getLexeme();
+        b.array = look.getKind()==TokenKind.Lbracket;
+        Ast.Expr.Base size = literal(id,"0");
+        if (b.array) {
+            move();
+            if (body!=null) size=parseExpr();
+            match(TokenKind.Rbracket);
+        }
+        if (body!=null) match(TokenKind.Semicolon);
+        if (records.put(b.name,b)!=null) throw syntaxError("重复定义结构体变量 " + b.name);
+        Ast.Declare.DeclareSingle base = located(new Ast.Declare.DeclareSingle(new Ast.Type.Int(),b.name,line),start);
+        if (body==null) {
+            parameterTypes.add(b.type+(b.array?"[]":""));
+            formals.add(base);
+        } else body.add(located(new Ast.Stmt.VarDecl(base,size,null),start));
+        for (Map.Entry<String,Ast.Type.Base> field : structs.get(b.type).entrySet()) {
+            Ast.Type.Base type = field.getValue() instanceof Ast.Type.Str
+                    ? new Ast.Type.StringArray(-1) : createArrayType(field.getValue(),-1);
+            Ast.Declare.DeclareSingle d = located(new Ast.Declare.DeclareSingle(type,b.field(field.getKey()),line),start);
+            if (body==null) formals.add(d);
+            else {
+                Ast.Expr.Base length = b.array ? located(new Ast.Expr.Id(b.name,line),id.getSourceSpan()) : literal(id,"1");
+                body.add(located(new Ast.Stmt.VarDecl(d,null,length),start));
+            }
+        }
+    }
+
+    private Ast.Expr.Base recordIndex(Token token) {
+        RecordBinding b = records.get(token.getLexeme());
+        match(TokenKind.Id);
+        if (!b.array) return located(new Ast.Expr.Id(b.name,token.getLineNumber()),token.getSourceSpan());
+        if (look.getKind()!=TokenKind.Lbracket) return null;
+        move();
+        Ast.Expr.Base index = parseExpr();
+        match(TokenKind.Rbracket);
+        return index;
+    }
+
+    private AssignTarget recordTarget(Token token, Ast.Expr.Base index) {
+        RecordBinding b = records.get(token.getLexeme());
+        if (index==null) index=recordIndex(token);
+        if (index==null) throw syntaxError("结构体数组需要下标");
+        match(TokenKind.Dot);
+        String field = look.getLexeme();
+        if (!structs.get(b.type).containsKey(field)) throw syntaxError(b.type+" 没有字段 "+field);
+        match(TokenKind.Id);
+        return new AssignTarget(b.field(field),token.getLineNumber(),
+                SourceSpan.covering(token.getSourceSpan(),previous.getSourceSpan()),index);
+    }
+
+    private Ast.Expr.Base recordExpression(Token token) {
+        RecordBinding b = records.get(token.getLexeme());
+        Ast.Expr.Base index = recordIndex(token);
+        if (look.getKind()==TokenKind.Dot) {
+            if (index!=null) return recordTarget(token,index).readField();
+            move();
+            if (!"length".equals(look.getLexeme())) throw syntaxError("结构体数组只支持 length");
+            match(TokenKind.Id);
+            return located(new Ast.Expr.Id(b.name,token.getLineNumber()),token);
+        }
+        // Only a direct argument may consume this marker. Other contexts reject the undeclared id.
+        Ast.Expr.Base marker = located(new Ast.Expr.Id("$record$"+b.name,token.getLineNumber()),token);
+        whole.put(marker,b);
+        offsets.put(marker,index);
+        return marker;
+    }
+
+    private final Map<Ast.Expr.Base,Ast.Expr.Base> offsets = new java.util.IdentityHashMap<>();
+    private void expandArgument(RecordCall call,List<Ast.Expr.Base> args,Ast.Expr.Base expr) {
+        RecordBinding b = whole.get(expr);
+        if (b==null) { call.types.add(""); args.add(expr); return; }
+        Ast.Expr.Base index = offsets.get(expr);
+        int line = expr.getLineNum();
+        SourceSpan span = expr.getSourceSpan();
+        call.types.add(b.type+(index==null?"[]":""));
+        Ast.Expr.Base length = located(new Ast.Expr.Id(b.name,line),span);
+        if (b.array && index!=null)
+            index = matrixOp(call.token,"$MATRIX_INDEX",index,literal(call.token,"0"),length,literal(call.token,"1"));
+        args.add(index==null?length:index);
+        for (String field : structs.get(b.type).keySet())
+            args.add(located(new Ast.Expr.Id(b.field(field),line),span));
+    }
+
+    // Names are unique within a method. Hidden dimensions travel alongside flat storage.
+    private final java.util.Set<String> matrices = new java.util.HashSet<>();
+
+    private Ast.Declare.DeclareSingle dimension(Token token, String axis) {
+        return located(new Ast.Declare.DeclareSingle(new Ast.Type.Int(),
+                token.getLexeme() + "$" + axis, token.getLineNumber()), token);
+    }
+
+    private Ast.Expr.Id axis(Token token, String axis) {
+        return located(new Ast.Expr.Id(token.getLexeme() + "$" + axis, token.getLineNumber()), token);
+    }
+
+    private Ast.Expr.Base matrixOp(Token token, String op, Ast.Expr.Base... operands) {
+        return located(new Ast.Expr.Call(op, new ArrayList<>(java.util.Arrays.asList(operands)),
+                token.getLineNumber()), token);
+    }
+
+    private Ast.Expr.Base matrixIndex(Token token, Ast.Expr.Base row) {
+        boolean second = look.getKind() == TokenKind.Lbracket;
+        if (second != matrices.contains(token.getLexeme()))
+            throw syntaxError("下标数量与声明维度不一致: " + token.getLexeme());
+        if (!second) return row;
+        match(TokenKind.Lbracket);
+        Ast.Expr.Base col = parseExpr();
+        match(TokenKind.Rbracket);
+        return matrixOp(token, "$MATRIX_INDEX", row, col, axis(token, "rows"), axis(token, "cols"));
+    }
+
+    private Ast.Stmt.VarDecl parseLocalDeclaration(ArrayList<Ast.Stmt.Base> block) {
 		Token start = look;
 		Ast.Type.Base type = parseType();
 		Token idToken = consumeName("变量名", false);
@@ -253,17 +479,26 @@ public class Parser {
 		Ast.Expr.Base length = null;
 		boolean array = false;
 		if (look.getKind() == TokenKind.Lbracket) {
+			if (block == null) error("for 初始化只支持标量变量声明");
 			array = true;
 			match(TokenKind.Lbracket);
 			length = parseExpr();
             int size = -1;
-            if (length.getClass() == Ast.Expr.IntLiteral.class) {
-                size = ((Ast.Expr.IntLiteral) length).getValue();
-                if (size <= 0) error("数组大小必须为正整数");
-                length = null;
-            }
             match(TokenKind.Rbracket);
-			Ast.Type.Base arrayType = createArrayType(type, size);
+            if (look.getKind() == TokenKind.Lbracket) {
+                match(TokenKind.Lbracket);
+                Ast.Expr.Base columns = parseExpr();
+                match(TokenKind.Rbracket);
+                matrices.add(id);
+                block.add(located(new Ast.Stmt.VarDecl(dimension(idToken, "rows"), length, null), idToken));
+                block.add(located(new Ast.Stmt.VarDecl(dimension(idToken, "cols"), columns, null), idToken));
+                length = matrixOp(idToken, "$MATRIX_SIZE", axis(idToken, "rows"), axis(idToken, "cols"));
+            } else if (length.getClass() == Ast.Expr.IntLiteral.class) {
+                size = ((Ast.Expr.IntLiteral) length).getValue();
+                if (size >= 0) length = null;
+                else size = -1; // Keep negative expressions for the runtime size check.
+            }
+            Ast.Type.Base arrayType = createArrayType(type, size);
 			if (arrayType == null) {
 				error("不支持的数组基础类型");
 			}
@@ -290,7 +525,9 @@ public class Parser {
 
 	// 根据基础类型创建对应的数组类型
 	private Ast.Type.Base createArrayType(Ast.Type.Base baseType, int size) {
-		if (baseType instanceof Ast.Type.Char) return new Ast.Type.CharArray(size);
+		if (baseType instanceof Ast.Type.EnumType)
+            return new Ast.Type.EnumArray(((Ast.Type.EnumType) baseType).name, size);
+        if (baseType instanceof Ast.Type.Char) return new Ast.Type.CharArray(size);
 		if (baseType instanceof Ast.Type.Int) {
 			return new Ast.Type.IntArray(size);
 		} else if (baseType instanceof Ast.Type.Float) {
@@ -306,20 +543,28 @@ public class Parser {
 	// <inputparams> -> <formalParam> ("," <formalParam>)*
 	private ArrayList<Ast.Declare.Base> parseInputParams() {
 		ArrayList<Ast.Declare.Base> rs = new ArrayList<Ast.Declare.Base>();
-		if( isTypeToken(look.getKind()) ){
-			rs.add(parseFormalParam());
+		if( isTypeToken(look.getKind()) || isRecordType() ){
+			parseFormalParam(rs);
 			while(look.getKind() == TokenKind.Comma ){
 				move();
-				rs.add(parseFormalParam());
+				parseFormalParam(rs);
 			}
 		}
 		return rs;
 	}
 
 	// <formalParam> -> type id | type id "[" "]"
-	private Ast.Declare.Base parseFormalParam() {
+	private void parseFormalParam(ArrayList<Ast.Declare.Base> params) {
+        if (isRecordType()) {
+            parseRecordBinding(null, params);
+            return;
+        }
+        if (!isTypeToken(look.getKind())) throw syntaxError("形参必须是非 void 类型");
+        parameterTypes.add("");
+        Token nameToken;
 		Token start = look;
 		Ast.Type.Base type = parseType();
+        nameToken = look;
 		String id = look.getLexeme();
 		int lineNumber = look.getLineNumber();
 		match(TokenKind.Id);
@@ -333,14 +578,22 @@ public class Parser {
 			type = located(arrayType, SourceSpan.covering(
 					type.getSourceSpan(), previous.getSourceSpan()));
 		}
-		return located(new Ast.Declare.DeclareSingle(type, id, lineNumber), start);
+		params.add(located(new Ast.Declare.DeclareSingle(type, id, lineNumber), start));
+        if (look.getKind() == TokenKind.Lbracket) {
+            match(TokenKind.Lbracket);
+            match(TokenKind.Rbracket);
+            matrices.add(id);
+            params.add(dimension(nameToken, "rows"));
+            params.add(dimension(nameToken, "cols"));
+        }
 	}
 
 	/**
 	 * 判断当前 token 是否为类型关键字
 	 */
 	private boolean isTypeToken(TokenKind kind) {
-		return kind == TokenKind.Char || kind == TokenKind.Int || kind == TokenKind.Float
+		return (kind == TokenKind.Id && enums.containsKey(look.getLexeme()) && lexer.lookahead(1).getKind() == TokenKind.Id)
+                || kind == TokenKind.StringType || kind == TokenKind.Char || kind == TokenKind.Int || kind == TokenKind.Float
 				|| kind == TokenKind.Double || kind == TokenKind.Bool;
 	}
 
@@ -348,7 +601,10 @@ public class Parser {
 	private Ast.Type.Base parseType() {
 		Token token = look;
 		Ast.Type.Base type;
-		if (look.getKind() == TokenKind.Char) {
+		if (look.getKind() == TokenKind.Id && enums.containsKey(token.getLexeme())) {
+            type = new Ast.Type.EnumType(token.getLexeme());
+            move();
+        } else if (look.getKind() == TokenKind.Char) {
 			move();
 			type = new Ast.Type.Char();
 		} else if( look.getKind() == TokenKind.Int ){
@@ -385,12 +641,29 @@ public class Parser {
 	}
 	
 	private ArrayList<Ast.Stmt.Base> parseBlockItems() {
+        // Type-directed parsing must forget block-local names even during recovery.
+        Map<String,RecordBinding> outerRecords = new LinkedHashMap<>(records);
+        java.util.Set<String> outerMatrices = new java.util.HashSet<>(matrices);
+        try {
+            return parseItemsInScope();
+        } finally {
+            records.clear();
+            records.putAll(outerRecords);
+            matrices.clear();
+            matrices.addAll(outerMatrices);
+        }
+    }
+
+    private ArrayList<Ast.Stmt.Base> parseItemsInScope() {
 		ArrayList<Ast.Stmt.Base> rs = new ArrayList<Ast.Stmt.Base>();
 		while (look.getKind() != TokenKind.Rbrace && look.getKind() != TokenKind.EOF) {
 			Token itemStart = look;
 			try {
-				if (isTypeToken(look.getKind())) {
-					rs.add(parseLocalDeclaration());
+                if (isRecordType() && !isStandardCall()) {
+                    parseRecordBinding(rs, null);
+                } else if (isTypeToken(look.getKind())) {
+					Ast.Stmt.VarDecl local = parseLocalDeclaration(rs);
+                    rs.add(local);
 				} else {
 					rs.add(parseStmt());
 				}
@@ -536,10 +809,15 @@ public class Parser {
 			match(TokenKind.For);
 			match(TokenKind.Lparen);
 			Ast.Stmt.Base init = null;
-			if (look.getKind() != TokenKind.Semicolon) {
-				init = parseSimpleStmtWithoutTerminator();
+			if (isTypeToken(look.getKind())) {
+				init = parseLocalDeclaration(null); // consumes the first semicolon
+			} else {
+				if (look.getKind() != TokenKind.Semicolon) {
+					if (look.getKind() != TokenKind.Id) error("for 初始化应为变量声明、赋值、调用或空语句");
+					init = parseSimpleStmtWithoutTerminator();
+				}
+				match(TokenKind.Semicolon);
 			}
-			match(TokenKind.Semicolon);
 			Ast.Expr.Base condition;
 			if (look.getKind() == TokenKind.Semicolon) {
 				condition = located(new Ast.Expr.True(lineNumber),
@@ -604,12 +882,11 @@ public class Parser {
 		if (look.getKind() != TokenKind.Id) {
 			error("期望赋值语句或方法调用");
 		}
-		if (lexer.lookahead(1).getKind() == TokenKind.Lparen) {
-			String methodName = look.getLexeme();
+		if (lexer.lookahead(1).getKind() == TokenKind.Lparen || isStandardCall()) {
 			int lineNumber = look.getLineNumber();
 			Ast.Expr.Base expr = parseMethodCall();
 			return located(new Ast.Stmt.Call(
-					methodName, ((Ast.Expr.Call) expr).getInputParams(), lineNumber),
+					((Ast.Expr.Call) expr).getName(), ((Ast.Expr.Call) expr).getInputParams(), lineNumber),
 					expr.getSourceSpan());
 		}
 
@@ -653,6 +930,7 @@ public class Parser {
 		Token idToken = look;
 		String name = idToken.getLexeme();
 		int lineNumber = idToken.getLineNumber();
+        if (records.containsKey(name)) return recordTarget(idToken, null);
 		match(TokenKind.Id);
 		if (look.getKind() != TokenKind.Lbracket) {
 			return new AssignTarget(name, lineNumber, idToken.getSourceSpan(), null);
@@ -660,6 +938,7 @@ public class Parser {
 		match(TokenKind.Lbracket);
 		Ast.Expr.Base index = parseExpr();
 		match(TokenKind.Rbracket);
+        index = matrixIndex(idToken, index);
 		return new AssignTarget(name, lineNumber,
 				SourceSpan.covering(idToken.getSourceSpan(), previous.getSourceSpan()), index);
 	}
@@ -694,7 +973,13 @@ public class Parser {
 		if (!target.isArrayElement()) {
 			return;
 		}
-		Ast.Expr.Base index = target.index();
+        Ast.Expr.Base index = target.index();
+        if (index instanceof Ast.Expr.Call && "$MATRIX_INDEX".equals(((Ast.Expr.Call)index).getName())) {
+            for (Ast.Expr.Base arg : ((Ast.Expr.Call)index).getInputParams())
+                if (!(arg instanceof Ast.Expr.Id || arg instanceof Ast.Expr.IntLiteral))
+                    throw syntaxError("二维数组复合赋值下标须为变量或整数常量");
+            return;
+        }
 		if (index instanceof Ast.Expr.Id || index instanceof Ast.Expr.IntLiteral) {
 			return;
 		}
@@ -730,7 +1015,11 @@ public class Parser {
 		 * 必须是新节点：AST 节点携带可变的 source span，而语义分析按节点身份建立
 		 * 源节点到类型化节点的映射，共享同一个节点会让两者互相覆盖。
 		 */
-		Ast.Expr.Base read() {
+        Ast.Expr.Base readField() {
+            return located(new Ast.Expr.ArrayAccess(name,index,lineNumber),span);
+        }
+
+        Ast.Expr.Base read() {
 			if (index == null) {
 				return located(new Ast.Expr.Id(name, lineNumber), span);
 			}
@@ -746,7 +1035,17 @@ public class Parser {
 		}
 
 		/** 下标已被 {@link #requireReevaluableIndex} 限制为这两种形式。 */
-		private Ast.Expr.Base copyIndex() {
+        private Ast.Expr.Base copyIndex() {
+            if (index instanceof Ast.Expr.Call) {
+                ArrayList<Ast.Expr.Base> copy = new ArrayList<>();
+                for (Ast.Expr.Base arg : ((Ast.Expr.Call) index).getInputParams()) {
+                    Ast.Expr.Base item = arg instanceof Ast.Expr.Id
+                            ? new Ast.Expr.Id(((Ast.Expr.Id)arg).getId(), lineNumber)
+                            : new Ast.Expr.IntLiteral(((Ast.Expr.IntLiteral)arg).getRawValue(), lineNumber);
+                    copy.add(located(item, arg.getSourceSpan()));
+                }
+                return located(new Ast.Expr.Call("$MATRIX_INDEX", copy, lineNumber), index.getSourceSpan());
+            }
 			if (index instanceof Ast.Expr.Id) {
 				return located(new Ast.Expr.Id(((Ast.Expr.Id) index).getId(), lineNumber),
 						index.getSourceSpan());
@@ -928,7 +1227,12 @@ public class Parser {
 			Token start = look;
 			int lineNumber = look.getLineNumber();
 			move();
-			Ast.Expr.Base operand = parseFactor();
+			if (look.getKind() == Num && "2147483648".equals(look.getLexeme())) {
+                Token magnitude = match(Num);
+                return located(new Ast.Expr.IntLiteral(Integer.MIN_VALUE, lineNumber),
+                        SourceSpan.covering(start.getSourceSpan(), magnitude.getSourceSpan()));
+            }
+            Ast.Expr.Base operand = parseFactor();
 			return located(new Ast.Expr.UnaryMinus(operand, lineNumber),
 					SourceSpan.covering(start.getSourceSpan(), operand.getSourceSpan()));
 		}else if(look.getKind()==TokenKind.CharLiteral){
@@ -937,7 +1241,8 @@ public class Parser {
             return located(new Ast.Expr.CharLiteral(token.getLexeme().charAt(0), token.getLineNumber()), token.getSourceSpan());
         }else if(look.getKind()== Num){
 			Token token = look;
-			expr = located(new Ast.Expr.IntLiteral(
+			if ("2147483648".equals(token.getLexeme())) throw syntaxError("整数超出 32 位范围");
+            expr = located(new Ast.Expr.IntLiteral(
 					token.getLexeme(), token.getLineNumber()), token.getSourceSpan());
 			move();
 			return expr;
@@ -956,7 +1261,12 @@ public class Parser {
 			return expr;
 		}else if( look.getKind()==TokenKind.Id ){
 			Token idToken = look;
-			Token ahead = lexer.lookahead(1);
+            Token ahead = lexer.lookahead(1);
+            if (isStandardCall()) return parseMethodCall();
+            if (ahead.getKind() == TokenKind.Dot && enums.containsKey(idToken.getLexeme()))
+                return parseEnumLiteral(idToken);
+            if (records.containsKey(idToken.getLexeme()) && ahead.getKind()!=TokenKind.Lparen)
+                return recordExpression(idToken);
 			if( ahead.getKind() == TokenKind.Lparen){
 				expr = parseMethodCall();
 			}
@@ -968,13 +1278,21 @@ public class Parser {
 				match(TokenKind.Lbracket);
 				Ast.Expr.Base index = parseExpr();
 				match(TokenKind.Rbracket);
-				expr = located(new Ast.Expr.ArrayAccess(arrayName, index, lineNum), idToken);
+				expr = located(new Ast.Expr.ArrayAccess(arrayName, matrixIndex(idToken, index), lineNum), idToken);
 			}
 			else if( ahead.getKind() == TokenKind.Dot){
 				String arrayName = look.getLexeme();
 				int lineNum = look.getLineNumber();
 				move(); // consume id
 				match(TokenKind.Dot);
+                if (matrices.contains(arrayName)) {
+                    String property = look.getLexeme();
+                    if ("length".equals(property)) property = "rows";
+                    if (!"rows".equals(property) && !"cols".equals(property))
+                        throw syntaxError("二维数组支持 rows、cols、length");
+                    match(TokenKind.Id);
+                    return axis(idToken, property);
+                }
 				if (!"length".equals(look.getLexeme())) {
 					error("数组属性只支持 length");
 				}
@@ -1038,22 +1356,39 @@ public class Parser {
 
 
 	// methodCall->methodCall(Expr,Expr)
-	private Ast.Expr.Base parseMethodCall() {
+	private boolean isStandardCall() {
+        return "std".equals(look.getLexeme()) && lexer.lookahead(1).getKind() == TokenKind.Dot
+                && lexer.lookahead(2) != null && lexer.lookahead(3) != null
+                && java.util.Arrays.asList("io", "str", "file").contains(lexer.lookahead(2).getLexeme())
+                && lexer.lookahead(3).getKind() == TokenKind.Dot;
+    }
+
+    private Ast.Expr.Base parseMethodCall() {
 		Ast.Expr.Base expr;
 		Token start = look;
-		String methodName = look.getLexeme();
-		int lineNumber = look.getLineNumber();
-		move();
-		match(TokenKind.Lparen);
-		ArrayList<Ast.Expr.Base> args = new ArrayList<Ast.Expr.Base>();
+		boolean qualified = isStandardCall();
+        String prefix = qualified ? "std." + lexer.lookahead(2).getLexeme() + "." : "";
+        if (qualified) {
+            match(TokenKind.Id);
+            match(TokenKind.Dot);
+            match(TokenKind.Id);
+            match(TokenKind.Dot);
+        }
+        Token name = match(TokenKind.Id);
+        String methodName = prefix + name.getLexeme();
+        int lineNumber = start.getLineNumber();
+        match(TokenKind.Lparen);
+        ArrayList<Ast.Expr.Base> args = new ArrayList<Ast.Expr.Base>();
+        RecordCall call = new RecordCall(start);
+        if (!qualified) recordCalls.add(call);
 		if( look.getKind() == TokenKind.Rparen){
 
 		}else{
 			Ast.Expr.Base e = parseExpr();
-			args.add(e);
+            expandArgument(call, args, e);
 			while( look.getKind() == TokenKind.Comma){
 				match(TokenKind.Comma);
-				args.add(parseExpr());
+                expandArgument(call, args, parseExpr());
 			}
 		}
 

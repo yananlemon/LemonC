@@ -13,6 +13,57 @@ import java.nio.charset.StandardCharsets;
 public class StudioEngineTest {
 
     @Test
+    public void nextTokenProvidesDecodedValuesWithoutPrinting() throws Exception {
+        String lexer = new String(java.nio.file.Files.readAllBytes(
+                java.nio.file.Paths.get("studio-native/Lexer.lemon")), StandardCharsets.UTF_8);
+        String program = lexer.substring(0, lexer.indexOf("    void main()")) +
+                "void main(){ Cursor c; Token t; init(c); String input=\"  '\\\\n' 12\";"
+                + "nextToken(input,c,t); if(t.kind!=TokenKind.CharLiteral || t.word!=\"\\n\" || t.column!=3) return;"
+                + "nextToken(input,c,t); if(t.kind!=TokenKind.Num || t.word!=\"12\" || t.column!=8) return;"
+                + "nextToken(input,c,t); if(t.kind==TokenKind.EOF) printf(\"ok\"); }}";
+        String trace = StudioEngine.analyzeAndTraceJson(program, true, 10, "", null, null, true);
+        Assert.assertTrue(trace.contains("\"output\":\"ok\""));
+    }
+
+    @Test
+    public void enumNamesMustMatchEvenWithEqualOrdinals() {
+        for (String body : new String[]{"A a=B.X;", "A a=0;", "int x=A.X;", "A a=A.Z;",
+                "if(A.X==B.X){}", "if(A.X<A.Y){}", "int x=A.X+1;", "A a[2];a[1]=B.X;",
+                "B b[1];take(b);", "A a=A.X; a++;", "A a; if(a==A.X){}"}) {
+            String trace = StudioEngine.diagnosticsJson("class Demo {enum A{X,Y} enum B{X} void take(A a[]){} void main(){"
+                    + body + "}}");
+            Assert.assertTrue(body, trace.contains("\"success\":false"));
+        }
+        for (String decl : new String[]{"enum A{}", "enum A{X,X}", "enum A{X} enum A{Y}",
+                "enum A{X} struct A{int x;}", "struct A{int x;} enum A{X}", "enum A{X=3}"}) {
+            Assert.assertTrue(decl, StudioEngine.diagnosticsJson("class Demo {" + decl + "void main(){}}")
+                    .contains("\"success\":false"));
+        }
+    }
+
+    @Test
+    public void longSourcePreviewPreservesOutput() {
+        String source = "class Demo {void main(){String s=std.file.readText(\"Demo.lemon\"); printf(\"%d\",s.length);}}//"
+                + new String(new char[500]).replace('\0','x');
+        String trace = StudioEngine.analyzeAndTraceJson(source, true, 100);
+        Assert.assertTrue(trace.contains("(length=" + source.length() + ")"));
+        Assert.assertTrue(trace.contains("\"output\":\"" + source.length() + "\""));
+    }
+
+    @Test
+    public void studioOnlyReadsItsOwnSourceBuffer() {
+        String source = "class Demo { void main(){ String text=std.file.readText(\"Demo.lemon\");"
+                + "printf(\"%s\",std.str.substring(text,6,10)); } }";
+        for (boolean optimize : new boolean[]{false, true}) {
+            String trace = StudioEngine.analyzeAndTraceJson(source, optimize, 200, "");
+            Assert.assertTrue(trace.contains("\"output\":\"Demo\""));
+            String denied = StudioEngine.analyzeAndTraceJson(
+                    source.replace("Demo.lemon", "../pom.xml"), optimize, 200, "");
+            Assert.assertTrue(denied.contains("Studio only exposes Demo.lemon"));
+        }
+    }
+
+    @Test
     public void readIntPreservesOrderAndShortCircuiting() {
         String source = "class Input { void main(){ int x = readInt()-readInt();"
                 + "x=x+0*readInt(); if(false && readInt()>0){printf(\"bad\");}"

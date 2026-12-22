@@ -57,6 +57,7 @@ public interface ISemanticVisitor {
     default void visit(Ast.Type.IntArray obj) {}
     default void visit(Ast.Type.FloatArray obj) {}
     default void visit(Ast.Type.DoubleArray obj) {}
+    default void visit(Ast.Type.StringArray obj) {}
     default void visit(Ast.Type.BoolArray obj) {}
 
     // --- Stmt Leaves ---

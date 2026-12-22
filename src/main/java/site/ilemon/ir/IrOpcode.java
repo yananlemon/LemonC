@@ -46,7 +46,10 @@ public enum IrOpcode {
     ARR_LEN,    // v_dest = ARR_LEN arr
 
     // ---- I/O ----
+    MATRIX_SIZE, MATRIX_INDEX, ARR_INDEX,
     READ_INT,
+    READ_DOUBLE, READ_CHAR, READ_LINE, READ_TEXT, STR_SLICE, IS_LETTER, IS_DIGIT,
+    STR_CAT, STR_EQ, STR_LEN, STR_AT,
     PRINT,      // PRINT v_src
     PRINT_CHAR, // PRINT_CHAR v_src
     PRINT_NL,

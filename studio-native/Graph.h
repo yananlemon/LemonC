@@ -199,6 +199,7 @@ public:
             flush();root["children"]=grouped;
             tree(root,count>5?1:2,leaf);
         }else{
+            auto counts=root["counts"].toObject();
             QHash<QString,int> ids;int y=0;
             for(QJsonValue v:root["blocks"].toArray()){
                 Obj o=v.toObject();QString key=o["label"].toString(); ids[key]=nodes.size();
@@ -206,7 +207,7 @@ public:
                 for(QJsonValue op:code)lines<<op["text"].toString();
                 if(!code.empty())o["startLine"]=code.first().toObject()["startLine"];
                 int h=72+lines.size()*18;
-                nodes.append(Node{QRectF(0,y,430,h),o,key,QString("B%1    ·    L%2").arg(nodes.size()).arg(o["startLine"].toInt()),lines.join('\n')});
+                nodes.append(Node{QRectF(0,y,430,h),o,key,QString("B%1    ·    L%2").arg(nodes.size()).arg(o["startLine"].toInt())+(root.contains("counts")?QString("    ·    进入 %1 次").arg(counts[key].toInt()):QString()),lines.join('\n')});
                 y+=h+72;
             }
             for(QJsonValue e:root["edges"].toArray()){
@@ -225,6 +226,15 @@ public:
                     world.addPolygon(QPolygonF{q,q+QPointF(d,-4),q+QPointF(d,4)},Qt::NoPen,c);
                     auto tag=world.addSimpleText(e["kind"].toString(),face(12,true));
                     tag->setPos(x+3,p.y()-18);tag->setBrush(c);
+                }
+                if(root.contains("counts")){
+                    auto path=routes.value(key);
+                    int hits=counts[key].toInt();
+                    auto color=hits?QColor("#087d68"):QColor("#aab6c4");
+                    path->setPen(QPen(color,hits?2.5:1.2,hits?Qt::SolidLine:Qt::DashLine));
+                    auto count=world.addSimpleText(QString("×%1").arg(hits),face(12,true));
+                    count->setBrush(color);
+                    count->setPos(path->path().pointAtPercent(.55)+QPointF(6,2));
                 }
             }
         }

@@ -1,0 +1,17 @@
+class Flow {
+    int price(int count) {
+        int unit = (2 + 3) * 4;
+        int amount;
+        if (count > 5) {
+            amount = count * unit - 10;
+        } else {
+            amount = count * unit;
+        }
+        int total = amount + 3;
+        return total;
+    }
+
+    void main() {
+        printf("%d %d", price(2), price(6));
+    }
+}

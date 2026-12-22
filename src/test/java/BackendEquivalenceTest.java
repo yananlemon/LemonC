@@ -27,6 +27,82 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 public class BackendEquivalenceTest {
+    @Test
+    public void enumFieldsArraysAndCallsAgreeAcrossBackends() throws Exception {
+        File source = writeSource("EnumTokens", "enum Kind { Empty, Id, Num, } class EnumTokens {"
+                + "struct Token { Kind kind; int offset; }"
+                + "Kind pick(Kind kinds[], int i){return kinds[i];}"
+                + "void set(Token t, Kind k){t.kind=k;}"
+                + "void main(){ int n=2; Kind kinds[n]; Token tokens[n];"
+                + "kinds[1]=Kind.Id; set(tokens[0], pick(kinds,1)); Kind k=tokens[0].kind;"
+                + "if(kinds[0]==Kind.Empty && k==Kind.Id && k!=Kind.Num){printf(\"ok\");}}}");
+        TypedAst.Program tree = new SemanticVisitor().analyze(new Parser(new Lexer(source)).parse()).getProgram();
+        for (boolean optimize : new boolean[]{false, true}) {
+            IrProgram ir = new AstToIrTranslator().translate(optimize ? new AstOptimizer().optimize(tree) : tree);
+            assertEquals("ok", runVm(ir));
+            assertEquals("ok", runJvm(ir));
+            String code = site.ilemon.vm.VmBytecodeWriter.write(new IrToVmTranslator(ir).translate(), ir.getClassName());
+            assertEquals("ok", new LemonVm(site.ilemon.vm.VmBytecodeParser.parse(code)).run());
+        }
+    }
+
+    @Test
+    public void recordsPassByReferenceOnBothTargets() throws Exception {
+        File students = new File("studio-native/Students.lemon");
+        File fields = writeSource("RecordTypes","struct Point { int x; bool set; char tag; float y; String name; };"
+                + "class RecordTypes {int length(){printf(\"n\");return 3;}"
+                + "void assign(Point p){p.x++;p.set=true;p.tag='L';p.y=2.5;p.name=\"ok\";}"
+                + "void forward(Point p){assign(p);} void main(){Point p; Point a[length()];forward(p);"
+                + "assign(a[1]); a[1].x+=3; if(p.set){printf(\"%s:%d %c %f %d %s!\",p.name,p.x,a[1].tag,a[1].y,a[1].x,a[2].name);}}}");
+        for (File source : new File[]{students,fields}) {
+            TypedAst.Program tree = new SemanticVisitor().analyze(new Parser(new Lexer(source)).parse()).getProgram();
+            for (boolean optimize : new boolean[]{false,true}) {
+                IrProgram ir = new AstToIrTranslator().translate(optimize ? new AstOptimizer().optimize(tree) : tree);
+                String expected = source == students ? "Lemon 18 172.5" : "nok:1 L 2.5 4 !";
+                assertEquals(expected, runVm(ir));
+                assertEquals(expected, runJvm(ir));
+                String code = site.ilemon.vm.VmBytecodeWriter.write(new IrToVmTranslator(ir).translate(),ir.getClassName());
+                assertEquals(expected,new LemonVm(site.ilemon.vm.VmBytecodeParser.parse(code)).run());
+            }
+        }
+    }
+
+    @Test
+    public void matricesAcrossBackends() throws Exception {
+        File example = new File("studio-native/Matrix.lemon");
+        File types = writeSource("MatrixTypes", "class MatrixTypes {"
+                + "int n(){printf(\"n\");return 2;}"
+                + "int pass(int x,int m[][],int y){m[1][0]=x+y;return m[1][0];}"
+                + "void main(){int m[n()][n()]; double d[2][3]; float f[1][2]; bool b[2][2]; char c[2][1];"
+                + "d[1][2]=2.5;f[0][1]=1.5;b[1][1]=true;c[1][0]='X';"
+                + "if(b[1][1]){printf(\"%f %f %c %d\",d[1][2],f[0][1],c[1][0],pass(4,m,6));}"
+                + "printf(\" %d\",m[1][0]);}}");
+        for (File source : new File[]{example, types}) {
+            TypedAst.Program tree = new SemanticVisitor().analyze(new Parser(new Lexer(source)).parse()).getProgram();
+            for (boolean optimize : new boolean[]{false,true}) {
+                IrProgram ir = new AstToIrTranslator().translate(optimize ? new AstOptimizer().optimize(tree) : tree);
+                String expected = source == example ? "2 x 3 = 18" : "nn2.5 1.5 X 10 10";
+                assertEquals(expected, runVm(ir));
+                assertEquals(expected, runJvm(ir));
+                String code = site.ilemon.vm.VmBytecodeWriter.write(new IrToVmTranslator(ir).translate(),ir.getClassName());
+                assertEquals(expected,new LemonVm(site.ilemon.vm.VmBytecodeParser.parse(code)).run());
+            }
+        }
+    }
+
+    @Test
+    public void stringAndMixedInputOnBothBackends() throws Exception {
+        File source = new File("studio-native/Greeting.lemon");
+        byte[] input = "Andy Lee\r\n98.5 A\n".getBytes(StandardCharsets.UTF_8);
+        for (boolean optimize : new boolean[]{false, true}) {
+            TypedAst.Program typed = new SemanticVisitor().analyze(new Parser(new Lexer(source)).parse()).getProgram();
+            IrProgram ir = new AstToIrTranslator().translate(optimize ? new AstOptimizer().optimize(typed) : typed);
+            String expected = "Hello Andy Lee 8 A 98.5 A";
+            assertEquals(expected, new LemonVm(new IrToVmTranslator(ir).translate(),
+                    new java.io.ByteArrayInputStream(input), null).run());
+            assertEquals(expected, runJvm(new IrToJvmTranslator(ir).translate(), input));
+        }
+    }
 
     @Test
     public void jvmParameterSlotLimitCountsDoubleAsTwo() throws Exception {
@@ -537,6 +613,10 @@ public class BackendEquivalenceTest {
     }
 
     private String runJvm(site.ilemon.codegen.ast.Ast.Program.ProgramSingle jvmProgram) throws Exception {
+        return runJvm(jvmProgram, new byte[0]);
+    }
+
+    private String runJvm(site.ilemon.codegen.ast.Ast.Program.ProgramSingle jvmProgram, byte[] input) throws Exception {
         ByteCodeGenerator generator = new ByteCodeGenerator();
         generator.visit(jvmProgram);
         assembleWithJasmin(generator.getOutputDir(), generator.getOutputFile());
@@ -548,6 +628,7 @@ public class BackendEquivalenceTest {
                 "-cp", generator.getOutputDir().getPath(), jvmProgram.mainClass.id)
                 .redirectErrorStream(true)
                 .start();
+        try (java.io.OutputStream stdin = process.getOutputStream()) { stdin.write(input); }
         boolean completed = process.waitFor(10, TimeUnit.SECONDS);
         if (!completed) {
             process.destroyForcibly();

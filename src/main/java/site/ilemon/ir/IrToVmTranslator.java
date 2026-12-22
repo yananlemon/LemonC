@@ -74,9 +74,12 @@ public class IrToVmTranslator {
             for (IrBlock block : irFunc.getBlocks()) {
                 labelToPc.put(labelKey(irFunc.getName(), block.getLabel()), instrStream.size());
 
+                int first = instrStream.size();
                 for (IrInstruction instr : block.getInstructions()) {
                     translateInstruction(instr);
                 }
+                for (int pc=first; pc<instrStream.size(); ++pc)
+                    instrStream.get(pc).setOrigin(irFunc.getName(),block.getLabel(),pc==first);
             }
         }
 
@@ -245,9 +248,24 @@ public class IrToVmTranslator {
                 break;
             }
 
+            case ARR_INDEX:
+            case MATRIX_SIZE:
+            case MATRIX_INDEX:
+            case READ_DOUBLE:
+            case READ_CHAR:
+            case READ_LINE:
+            case READ_TEXT:
+            case STR_SLICE:
+            case IS_LETTER:
+            case IS_DIGIT:
+            case STR_CAT:
+            case STR_EQ:
+            case STR_LEN:
+            case STR_AT:
             case READ_INT: {
-                Instruction read = new Instruction(Opcode.READ_INT);
+                Instruction read = new Instruction(Opcode.valueOf(instr.getOpcode().name()));
                 read.getOperands().add(mapVReg(instr.getResult().getId()));
+                for (IrValue arg : instr.getOperands()) read.getOperands().add(mapConstOrVReg(arg));
                 instrStream.add(read);
                 break;
             }

@@ -1,5 +1,7 @@
 # LemonC
 
+[Lemon 语言规范 · 0.1 草案](docs/LEMON_LANGUAGE_SPEC.md)
+
 [![CI](https://github.com/yananlemon/LemonC/actions/workflows/ci.yml/badge.svg)](https://github.com/yananlemon/LemonC/actions/workflows/ci.yml)
 
 **LemonC is a teaching-oriented C-like compiler written in Java.**
@@ -9,7 +11,7 @@ It compiles Lemon source code through lexical analysis, recursive descent parsin
 LemonC 是一个面向编译原理教学与实践的小型 C-like 编译器。它不是只停留在 AST 或三地址码展示层，而是把 `.lemon` 源程序降低到类型化 LemonIR，再分别生成 JVM 字节码或 LemonVM 字节码，并用双后端输出一致性做端到端回归验证。
 
 ```text
-Java 8+ | Maven | LemonIR | JVM + LemonVM | 393 tests passing | 87 examples | Apache-2.0
+Java 8+ | Maven | LemonIR | JVM + LemonVM | 424 tests passing | 87 examples | Apache-2.0
 ```
 
 ## Why LemonC
@@ -75,8 +77,10 @@ The same example also demonstrates constant folding, algebraic simplification, b
 
 | Category | Features |
 |---|---|
-| Types | `int`, `float`, `double`, `bool`, `void` |
-| Arrays | `int[]`, `float[]`, `double[]`, `bool[]`, array parameters, indexed access/assignment, `.length` |
+| Types | `int`, `float`, `double`, `bool`, `char`, `String`, `void` |
+| Arrays | `int[]`, `float[]`, `double[]`, `bool[]`, `char[]`, array parameters, indexed access/assignment, `.length` |
+| Records | Named scalar fields, record arrays and shared parameters. See [Students.lemon](studio-native/Students.lemon) |
+| Matrices | Fixed or dynamic 2D arrays, checked indices and shared array parameters. See [Matrix.lemon](studio-native/Matrix.lemon) |
 | Arithmetic | `+`, `-`, `*`, `/`, `%`, unary `-` |
 | Assignment | `=`, compound `+=`, `-=`, `*=`, `/=`, `%=`, postfix `++`, `--` (statement form) |
 | Numeric widening | `int -> float`, `int -> double`, `float -> double` |
@@ -84,7 +88,9 @@ The same example also demonstrates constant folding, algebraic simplification, b
 | Boolean logic | `true`, `false`, `!`, `&&`, `||`, short-circuit control flow |
 | Control flow | `if/else`, `while`, `for`, `break`, `continue`, nested loops |
 | Methods | parameters, return values, `void` methods, recursive calls, expression calls |
-| Output | `printf`, `printLine`, `%d`, `%f`, `\n`, `\t` |
+| Input | `readLine()`, `readChar()`, `readDouble()`, `readInt()` |
+| Output | `printf`, `printLine`, `%d`, `%f`, `%s`, `%c`, `\n`, `\t` |
+| IR workbench | [Flow.lemon](studio-native/Flow.lemon) shows register dependencies, branch merges and IR before and after AST optimization in Lemon Studio |
 | Optimization | constant folding, boolean folding, algebraic simplification, constant branch simplification |
 | Diagnostics | end-exclusive source spans from tokens through LemonIR, plus structured compiler error types |
 
@@ -206,7 +212,7 @@ mvn clean test
 Current coverage:
 
 ```text
-Tests run: 393, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 424, Failures: 0, Errors: 0, Skipped: 0
 87 root examples verified by real JVM execution and LemonVM execution
 ```
 
@@ -355,7 +361,7 @@ class Demo {
 <param>         ::= <type> <id> ("[" "]")?
 <blockItem>     ::= <varDecl> | <stmt>
 <varDecl>       ::= <type> <id> ("=" <expr> | "[" <integer> "]")? ";"
-<type>          ::= "int" | "float" | "double" | "bool"
+<type>          ::= "int" | "float" | "double" | "bool" | "char" | "String"
 <stmt>          ::= <id> "=" <expr> ";"
                   | <id> "[" <expr> "]" "=" <expr> ";"
                   | <id> "(" <args>? ")" ";"
@@ -446,7 +452,7 @@ LemonC intentionally keeps the language small:
 | Local declarations | Supported at any block-item position, with optional scalar initializer |
 | Block scope | Blocks introduce visibility scopes; redeclaring a name anywhere in the same method is rejected |
 | Empty return | `return;` is supported in `void` methods |
-| String variables | Strings are primarily `printf` literals |
+| String variables | Immutable values, concatenation, equality, indexing and length. See [Greeting.lemon](studio-native/Greeting.lemon) |
 | Object model | Single-class teaching language, not full Java |
 
 ## Roadmap

@@ -30,6 +30,11 @@ public final class VmBytecodeWriter {
     }
 
     public static String write(Script script, String className) {
+        return write(script, className, null);
+    }
+
+    public static String write(Script script, String className, Map<Integer,site.ilemon.source.SourceSpan> lines) {
+        int cursor = 0, row = 1;
         if (script == null) {
             throw new VmException("script is null");
         }
@@ -72,6 +77,10 @@ public final class VmBytecodeWriter {
             for (int pc = start; pc < end; pc++) {
                 if (jumpTargets.contains(Integer.valueOf(pc))) {
                     out.append(label(pc)).append(":").append('\n');
+                }
+                if (lines != null) {
+                    while (cursor < out.length()) if (out.charAt(cursor++) == '\n') row++;
+                    lines.put(row, instructions[pc].getSourceSpan());
                 }
                 out.append("    ")
                         .append(instruction(instructions[pc], pc, start, end, functionIndexes, script))

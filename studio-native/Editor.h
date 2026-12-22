@@ -4,7 +4,7 @@ class Syntax : public QSyntaxHighlighter {
 public:
     using QSyntaxHighlighter::QSyntaxHighlighter;
     void highlightBlock(const QString& line) override {
-        static QRegularExpression pattern(R"rx((//.*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')|(\b(?:int|char|void|bool|double|class|float|return|if|else|while|for|true|false|break|continue)\b)|(\b\d+(\.\d+)?\b)|(\b\w+(?=\s*\()))rx");
+        static QRegularExpression pattern(R"rx((//.*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')|(\b(?:enum|struct|String|int|char|void|bool|double|class|float|return|if|else|while|for|true|false|break|continue)\b)|(\b\d+(\.\d+)?\b)|(\b\w+(?=\s*\()))rx");
         auto it=pattern.globalMatch(line);
         while(it.hasNext()){
             auto m=it.next();
@@ -22,6 +22,63 @@ public:
         new Syntax(document());
         connect(this,&QPlainTextEdit::updateRequest,this,[this]{gutter.update();});
     }
+    void keyPressEvent(QKeyEvent* e) override {
+        auto c=textCursor();
+        const auto before=c.block().text().left(c.positionInBlock());
+        const auto after=c.block().text().mid(c.positionInBlock());
+        const QString opens="([{", closes=")]}";
+        const auto input=e->text();
+        if(!isReadOnly() && !c.hasSelection() && !e->modifiers()){
+            if(e->key()==Qt::Key_Return || e->key()==Qt::Key_Enter){
+                QString indent=before.left(before.indexOf(QRegularExpression("\\S")));
+                bool nested=before.trimmed().endsWith('{');
+                c.beginEditBlock();
+                c.insertText("\n"+indent+(nested?"    ":""));
+                if(nested && after.startsWith('}')){
+                    int pos=c.position();
+                    c.insertText("\n"+indent);
+                    c.setPosition(pos);
+                }
+                c.endEditBlock();setTextCursor(c);return;
+            }
+            if(e->key()==Qt::Key_Backspace && !before.isEmpty() && !after.isEmpty()
+                && opens.contains(before.back()) && opens.indexOf(before.back())==closes.indexOf(after.front())){
+                c.beginEditBlock();c.deleteChar();c.deletePreviousChar();c.endEditBlock();return;
+            }
+        }
+        if(!isReadOnly() && input.size()==1 && !(e->modifiers() & (Qt::ControlModifier|Qt::AltModifier))){
+            if(closes.contains(input) && !c.hasSelection() && after.startsWith(input)){
+                c.movePosition(QTextCursor::Right);setTextCursor(c);return;
+            }
+            if(opens.contains(input) && (c.hasSelection() || after.isEmpty() || after.front().isSpace() || closes.contains(after.front()))
+                && !before.contains("//") && before.count('"')%2==0 && before.count('\'')%2==0){
+                c.insertText(input+c.selectedText()+closes.at(opens.indexOf(input)));
+                c.movePosition(QTextCursor::Left);setTextCursor(c);return;
+            }
+        }
+        QPlainTextEdit::keyPressEvent(e);
+    }
+
+    void underlineErrors(const QJsonArray& errors){
+        QList<QTextEdit::ExtraSelection> marks;
+        for(auto entry:errors){
+            auto d=entry.toObject();
+            auto b=document()->findBlockByNumber(d["startLine"].toInt()-1);
+            if(!b.isValid() || b.length()<2)continue;
+            int start=qBound(0,d["startColumn"].toInt()-1,b.length()-2);
+            int end=qBound(start+1,d["endColumn"].toInt()-1,b.length()-1);
+            QTextEdit::ExtraSelection m;
+            m.cursor=QTextCursor(b);
+            m.cursor.setPosition(b.position()+start);
+            m.cursor.setPosition(b.position()+end,QTextCursor::KeepAnchor);
+            m.format.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+            m.format.setUnderlineColor(QColor("#c02b32"));
+            m.format.setToolTip(d["message"].toString().toHtmlEscaped());
+            marks.append(m);
+        }
+        setExtraSelections(marks);
+    }
+
     void toggleBreakpoint(QTextBlock block){
         if(!block.isValid())return;
         block.setUserData(block.userData()?nullptr:new Breakpoint);

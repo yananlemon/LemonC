@@ -26,6 +26,9 @@ public final class AstToIrTranslator {
             new HashMap<TypedAst.Symbol, IrValue>();
     private final Stack<LoopChains> loops = new Stack<LoopChains>();
     private final boolean traceEnabled;
+    private final List<SourceSpan> patchSpans = new ArrayList<>();
+    public SourceSpan getPatchSpan(int index) { return patchSpans.get(index); }
+
     private final List<String> backpatchTrace = new ArrayList<String>();
     private Backpatcher patches;
 
@@ -53,6 +56,7 @@ public final class AstToIrTranslator {
 
     public IrProgram translate(TypedAst.Program source) {
         backpatchTrace.clear();
+        patchSpans.clear();
         program = new IrProgram();
         program.setClassName(source.getClassName());
         nextLabelId = 0;
@@ -80,7 +84,10 @@ public final class AstToIrTranslator {
         variables.clear();
         loops.clear();
         patches = new Backpatcher(traceEnabled
-                ? event -> backpatchTrace.add(source.getName() + ": " + event) : null);
+                ? event -> {
+                    backpatchTrace.add(source.getName() + ": " + event);
+                    patchSpans.add(currentSourceSpan);
+                } : null);
 
         for (TypedAst.Declaration formal : source.getFormals()) {
             IrValue parameter = newVReg(toIrType(formal.getType()));
@@ -155,7 +162,7 @@ public final class AstToIrTranslator {
             TypedAst.VarDecl node = (TypedAst.VarDecl) statement;
             IrValue target = getVariable(node.getDeclaration().getSymbol());
             int size = node.getDeclaration().getType().getArraySize();
-            if (size > 0 || node.length != null) {
+            if (node.getDeclaration().getType().hasKnownArraySize() || node.length != null) {
                 IrInstruction allocation = new IrInstruction(IrOpcode.NEW_ARR);
                 allocation.setType(toIrType(node.getDeclaration().getType()));
                 allocation.setResult(target);
@@ -184,6 +191,15 @@ public final class AstToIrTranslator {
             TypedAst.ArrayAssign node = (TypedAst.ArrayAssign) statement;
             IrValue array = getVariable(node.getArray());
             IrValue index = translateExpression(node.getIndex());
+            // Validate before any RHS effects. Matrix offsets already check both axes.
+            if (!(node.getIndex() instanceof TypedAst.Call &&
+                    "$MATRIX_INDEX".equals(((TypedAst.Call) node.getIndex()).getMethod().getName()))) {
+                IrValue length = newVReg(IrType.INT);
+                emit(instruction(IrOpcode.ARR_LEN, IrType.INT, length, array));
+                IrValue checked = newVReg(IrType.INT);
+                emit(instruction(IrOpcode.ARR_INDEX, IrType.INT, checked, index, length));
+                index = checked;
+            }
             IrValue value = translateExpressionAs(
                     node.getExpression(), array.getType().elementType());
             IrInstruction set = new IrInstruction(IrOpcode.ARR_SET);
@@ -216,7 +232,7 @@ public final class AstToIrTranslator {
             emitPrintString(literal.toString());
             literal.setLength(0);
             char placeholder = format.charAt(++i);
-            if (placeholder != 'c' && placeholder != 'd' && placeholder != 'f') {
+            if (placeholder != 's' && placeholder != 'c' && placeholder != 'd' && placeholder != 'f') {
                 throw new CompilerException("Invalid placeholder reached IR translation: %" + placeholder);
             }
             IrValue value = translateExpression(source.getExpressions().get(argumentIndex++));
@@ -444,6 +460,14 @@ public final class AstToIrTranslator {
             return dest;
         }
         IrType returnType = toIrType(method.getReturnType());
+        if (method.getName().startsWith("$")) {
+            IrInstruction op = new IrInstruction(IrOpcode.valueOf(method.getName().substring(1)));
+            op.setType(returnType);
+            op.setResult(newVReg(returnType));
+            for (TypedAst.Expr argument : arguments) op.addOperand(translateExpression(argument));
+            emit(op);
+            return op.getResult();
+        }
         IrInstruction call = new IrInstruction(IrOpcode.CALL);
         call.setType(returnType);
         call.setFuncTarget(method.getName());
@@ -604,11 +628,14 @@ public final class AstToIrTranslator {
             case BOOL: return IrType.BOOL;
             case STRING: return IrType.STRING;
             case VOID: return IrType.VOID;
+            case ENUM:
             case CHAR: return IrType.INT;
+            case ENUM_ARRAY:
             case CHAR_ARRAY:
             case INT_ARRAY: return IrType.INT_ARRAY;
             case FLOAT_ARRAY: return IrType.FLOAT_ARRAY;
             case DOUBLE_ARRAY: return IrType.DOUBLE_ARRAY;
+            case STRING_ARRAY: return IrType.STRING_ARRAY;
             case BOOL_ARRAY: return IrType.BOOL_ARRAY;
             default: throw new CompilerException("Error type reached IR translation");
         }

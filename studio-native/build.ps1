@@ -17,6 +17,14 @@ if(!(Test-Path "$out\runtime\bin\java.exe")){
  run jlink --add-modules 'java.base,java.desktop,jdk.httpserver,java.logging,java.management,jdk.unsupported' --strip-debug --no-header-files --no-man-pages --output "$out\runtime"
 }
 Copy-Item examples "$out" -Recurse -Force
+Copy-Item studio-native/GenerateIR.lemon "$out/examples"
+Copy-Item studio-native/Semantic.lemon "$out/examples"
+Copy-Item studio-native/Parser.lemon "$out/examples"
+Copy-Item studio-native/Lexer.lemon "$out/examples"
+Copy-Item studio-native/Flow.lemon "$out/examples"
+Copy-Item studio-native/Students.lemon "$out/examples"
+Copy-Item studio-native/Matrix.lemon "$out/examples"
+Copy-Item studio-native/Greeting.lemon "$out/examples"
 Copy-Item studio-native/InputSort.lemon "$out/examples"
 Copy-Item studio-native/Orbit.lemon $out
 run cmake --build $b

@@ -29,6 +29,57 @@ import static org.junit.Assert.assertTrue;
 public class VmBytecodeRoundTripTest {
 
     @Test
+    public void lemonLexerMatchesJavaAfterBytecodeReload() throws Exception {
+        Script lexer = VmBytecodeParser.parse(VmBytecodeWriter.write(
+                compileToVmScript(new File("studio-native/Lexer.lemon")), "Lexer"));
+        for (String root : new String[]{"examples", "studio-native"}) {
+            try (java.util.stream.Stream<java.nio.file.Path> paths = java.nio.file.Files.walk(
+                    java.nio.file.Paths.get(root))) {
+                for (java.nio.file.Path path : (Iterable<java.nio.file.Path>) paths
+                        .filter(p -> p.toString().endsWith(".lemon"))::iterator) {
+                    checkLexer(lexer, path.toString(), new String(java.nio.file.Files.readAllBytes(path),
+                            java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+        }
+        for (String input : new String[]{"", "\uFEFFclass 中文_2\r\n/*a\nb*/ .5 0Xff 077 -2147483648",
+                "x 08", "x 0x", "1e+", "x 2147483648", "foo 1.2.3", "x |", "/*",
+                "a\n 'ab'", "'\\q'", "\"bad\\z\"", "\"open", "a @", "x &", "3abc"}) {
+            checkLexer(lexer, input, input);
+        }
+    }
+
+    private void checkLexer(Script script, String name, String source) {
+        LemonVm vm = new LemonVm(script);
+        vm.setTextReader(path -> {
+            assertEquals("Lexer.lemon", path);
+            return source;
+        });
+        String actual = vm.run();
+        Lexer reference = new Lexer("Lexer", source);
+        String error = null;
+        try {
+            reference.lexicalAnalysis();
+        } catch (site.ilemon.exception.LexException ex) {
+            error = ex.getMessage();
+        }
+        StringBuilder expected = new StringBuilder();
+        for (site.ilemon.lexer.Token token : reference.getTokens()) {
+            expected.append(token.getSourceSpan()).append(' ').append(token.getKind().name()).append(' ')
+                    .append(token.getLexeme().replace("\\", "\\\\").replace("\n", "\\n")
+                            .replace("\r", "\\r").replace("\t", "\\t")).append('\n');
+        }
+        if (error == null) {
+            assertEquals(name, expected.toString(), actual);
+        } else {
+            java.util.regex.Matcher location = java.util.regex.Pattern.compile("line (\\d+), column (\\d+)").matcher(error);
+            assertTrue(error, location.find());
+            expected.append("ERROR ").append(location.group(1)).append(':').append(location.group(2)).append(' ');
+            assertTrue(name + " " + error + " got " + actual, actual.startsWith(expected.toString()));
+        }
+    }
+
+    @Test
     public void reloadedReadIntConsumesOneSignedDecimalPerInstruction() throws Exception {
         Script compiled = compileToVmScript(new File("studio-native/InputSort.lemon"));
         String code = VmBytecodeWriter.write(compiled, "InputSort");

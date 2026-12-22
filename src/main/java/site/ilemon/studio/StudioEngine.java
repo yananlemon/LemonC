@@ -100,6 +100,16 @@ public final class StudioEngine {
     public static String analyzeAndTraceJson(String sourceCode, boolean optimize, int maxTraceSteps,
             String input, site.ilemon.runtime.LemonInput.Prompt prompt,
             java.util.function.Consumer<String> outputListener, boolean finishExecution) {
+        return analyze(sourceCode, optimize, maxTraceSteps, input, prompt, outputListener, finishExecution, false);
+    }
+
+    public static String diagnosticsJson(String source) {
+        return analyze(source, false, 0, "", null, null, false, true);
+    }
+
+    private static String analyze(String sourceCode, boolean optimize, int maxTraceSteps,
+            String input, site.ilemon.runtime.LemonInput.Prompt prompt,
+            java.util.function.Consumer<String> outputListener, boolean finishExecution, boolean checkOnly) {
         String safeSource = sourceCode == null ? "" : sourceCode;
         String className = inferClassName(safeSource, "StudioDemo");
         int stepCap = maxTraceSteps <= 0 ? DEFAULT_MAX_TRACE_STEPS : Math.min(maxTraceSteps, 5000);
@@ -164,7 +174,7 @@ public final class StudioEngine {
                     diagnostics.add(new StudioDiagnostic("SEMANTIC", span.getStartLine(), span.getStartColumn(),
                             span.getEndLine(), span.getEndColumn(), diagnostic.message));
                 }
-            } else {
+            } else if (!checkOnly) {
                 optTypedProgram = new AstOptimizer().optimize(rawTypedProgram);
             }
         }
@@ -173,6 +183,8 @@ public final class StudioEngine {
                 && parseResult != null && !parseResult.hasErrors()
                 && semantic != null && semantic.passOrNot()
                 && rawTypedProgram != null;
+
+        if (checkOnly) return finishJson(json, diagnostics, compileSuccess);
 
         // 2. Serialize AST graphs (Raw Typed-AST, Optimized Typed-AST with folding diffs)
         int[] nodeCounter = new int[]{1};
@@ -210,13 +222,18 @@ public final class StudioEngine {
                     json.field("step", i + 1);
                     json.field("text", ev);
                     json.field("kind", classifyBackpatchEvent(ev));
+                    writeSpanFields(json, astToIr.getPatchSpan(i));
                     json.endObject();
                 }
                 json.endArray();
 
                 // LemonIR text & structured functions/blocks/CFG
                 json.field("cfgDot", IrGraphPrinter.print(irProgram));
-                serializeIrAndCfg(json, irProgram);
+                serializeIrAndCfg(json, "irFunctions", irProgram);
+                // The comparison is compiled only; it cannot consume input or repeat side effects.
+                IrProgram alternative = new AstToIrTranslator().translate(optimize ? rawTypedProgram : optTypedProgram);
+                IrVerifier.verify(alternative);
+                serializeIrAndCfg(json, "alternateIr", alternative);
 
                 // Slot naming map per function (maps relative stack offset -> variable/param/temp name)
                 Map<String, Map<Integer, SlotMeta>> funcSlotMeta =
@@ -228,10 +245,12 @@ public final class StudioEngine {
                 // LemonVM Backend (.lbc + instruction stream + time-travel execution trace)
                 IrToVmTranslator irToVm = new IrToVmTranslator(irProgram);
                 Script script = irToVm.translate();
-                String lbcText = VmBytecodeWriter.write(script, irProgram.getClassName());
+                Map<Integer,SourceSpan> lines = new java.util.LinkedHashMap<>();
+                String lbcText = VmBytecodeWriter.write(script, irProgram.getClassName(), lines);
+                writeLineMap(json, "lbcLines", lines);
                 json.field("lbcText", lbcText);
                 serializeVmInstructions(json, script);
-                traceVmExecution(json, script, funcSlotMeta, stepCap, diagnostics, input, prompt, outputListener, finishExecution);
+                traceVmExecution(json, script, funcSlotMeta, className, safeSource, stepCap, diagnostics, input, prompt, outputListener, finishExecution);
 
             } catch (CompilerException e) {
                 json.field("irVerified", false);
@@ -256,6 +275,10 @@ public final class StudioEngine {
                     .endObject();
         }
 
+        return finishJson(json, diagnostics, compileSuccess);
+    }
+
+    private static String finishJson(JsonBuilder json, List<StudioDiagnostic> diagnostics, boolean compileSuccess) {
         json.field("success", compileSuccess);
 
         // Diagnostics array
@@ -587,7 +610,8 @@ public final class StudioEngine {
             json.key("children").beginArray().endArray();
         } else if (expr instanceof TypedAst.IntLiteral) {
             TypedAst.IntLiteral lit = (TypedAst.IntLiteral) expr;
-            json.field("label", String.valueOf(lit.getValue()));
+            json.field("label", lit.getType().getKind() == TypedAst.Type.Kind.ENUM
+                    ? lit.getRawValue() : String.valueOf(lit.getValue()));
             json.field("detail", "raw: " + lit.getRawValue() + " | effect: PURE");
             json.key("children").beginArray().endArray();
         } else if (expr instanceof TypedAst.FloatLiteral) {
@@ -754,13 +778,14 @@ public final class StudioEngine {
     // LemonIR & CFG Serializer
     // =========================================================================
 
-    private static void serializeIrAndCfg(JsonBuilder json, IrProgram irProgram) {
-        json.key("irFunctions").beginArray();
+    private static void serializeIrAndCfg(JsonBuilder json, String key, IrProgram irProgram) {
+        json.key(key).beginArray();
         for (IrFunction func : irProgram.getFunctions()) {
             json.beginObject();
             json.field("name", func.getName());
             json.field("returnType", func.getReturnType().name());
             json.field("vregCount", func.getUsedVRegCount());
+            IrDependencies dependencies = new IrDependencies(func);
 
             json.key("blocks").beginArray();
             for (IrBlock block : func.getBlocks()) {
@@ -769,6 +794,7 @@ public final class StudioEngine {
                 json.key("instructions").beginArray();
                 for (IrInstruction instr : block.getInstructions()) {
                     json.beginObject();
+                    dependencies.write(json, instr);
                     json.field("opcode", instr.getOpcode().name());
                     json.field("text", instr.toString());
                     writeSpanFields(json, instr.getSourceSpan());
@@ -809,6 +835,16 @@ public final class StudioEngine {
     // JVM Jasmin Backend Serializer
     // =========================================================================
 
+    private static void writeLineMap(JsonBuilder json, String name, Map<Integer,SourceSpan> lines) {
+        json.key(name).beginArray();
+        for (Map.Entry<Integer,SourceSpan> entry : lines.entrySet()) {
+            json.beginObject().field("row", entry.getKey());
+            writeSpanFields(json, entry.getValue());
+            json.endObject();
+        }
+        json.endArray();
+    }
+
     private static void serializeJvmBackend(JsonBuilder json, IrProgram irProgram) {
         site.ilemon.codegen.ast.Ast.Program.ProgramSingle jvmProgram =
                 new IrToJvmTranslator(irProgram).translate();
@@ -832,13 +868,17 @@ public final class StudioEngine {
             try {
                 ByteCodeGenerator generator = new ByteCodeGenerator(tempDir);
                 generator.visit(jvmProgram);
+                writeLineMap(json, "jvmLines", generator.getSourceLines());
                 File ilFile = generator.getOutputFile();
                 if (ilFile != null && ilFile.isFile()) {
                     jasminText = new String(Files.readAllBytes(ilFile.toPath()), StandardCharsets.UTF_8);
                     ilFile.delete();
                 }
             } finally {
-                tempDir.delete();
+                // The JVM backend may also have installed helper classes for input and arrays.
+                try (java.util.stream.Stream<java.nio.file.Path> files = Files.walk(tempDir.toPath())) {
+                    files.sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+                }
             }
         } catch (IOException ignored) {
         }
@@ -848,6 +888,11 @@ public final class StudioEngine {
     // =========================================================================
     // LemonVM Time-Travel Execution Tracer
     // =========================================================================
+
+    private static String displayName(String id) {
+        String[] parts = id.split("\\$", -1);
+        return parts.length==3 ? parts[0]+"."+parts[2] : id;
+    }
 
     private static final class SlotMeta {
         final String label;
@@ -887,13 +932,13 @@ public final class StudioEngine {
                     int relOffset = -(localDataSize + 1 + paramCount - vregId);
                     String pName = (tm != null && vregId < tm.getFormals().size())
                             ? tm.getFormals().get(vregId).getName() : ("p" + vregId);
-                    slotMap.put(relOffset, new SlotMeta("param " + pName + " (v" + vregId + ")", "PARAM"));
+                    slotMap.put(relOffset, new SlotMeta("param " + displayName(pName) + " (v" + vregId + ")", "PARAM"));
                 } else {
                     int localId = vregId - paramCount;
                     int relOffset = -(localDataSize - localId);
                     if (tm != null && localId < declaredLocalCount) {
                         String lName = tm.getLocals().get(localId).getName();
-                        slotMap.put(relOffset, new SlotMeta("local " + lName + " (v" + vregId + ")", "LOCAL"));
+                        slotMap.put(relOffset, new SlotMeta("local " + displayName(lName) + " (v" + vregId + ")", "LOCAL"));
                     } else {
                         slotMap.put(relOffset, new SlotMeta("temp v" + vregId, "TEMP"));
                     }
@@ -922,6 +967,7 @@ public final class StudioEngine {
             json.beginObject();
             json.field("pc", pc);
             json.field("function", currentFunc);
+            json.field("block", ins.getBlockLabel());
             json.field("mnemonic", ins.getOpcode().getMnemonic());
             json.field("text", ins.toString());
             writeSpanFields(json, ins.getSourceSpan());
@@ -930,27 +976,52 @@ public final class StudioEngine {
         json.endArray();
     }
 
+    /** Synchronous stops occur before dispatch. Only a resume command releases the VM. */
+    public interface DebugPrompt extends site.ilemon.runtime.LemonInput.Prompt {
+        boolean shouldStop(int step, int pc, int line, int fp);
+        void suspended(String snapshot, String instructions);
+    }
+
     private static void traceVmExecution(JsonBuilder json,
                                          Script script,
                                          Map<String, Map<Integer, SlotMeta>> funcSlotMeta,
-                                         int maxSteps,
+                                         String className, String sourceText, int maxSteps,
                                          List<StudioDiagnostic> diagnostics, String input, site.ilemon.runtime.LemonInput.Prompt prompt,
                                          java.util.function.Consumer<String> outputListener, boolean finishExecution) {
         StringBuilder transcript = new StringBuilder(input);
-        site.ilemon.runtime.LemonInput.Prompt record = prompt == null ? null : (line, ordinal) -> {
-            String value = prompt.read(line, ordinal);
-            if (value != null) transcript.append('\n').append(value);
-            return value;
+        site.ilemon.runtime.LemonInput.Prompt record = prompt == null ? null : new site.ilemon.runtime.LemonInput.Prompt() {
+            public String read(int line, int ordinal) { return read(line, ordinal, "readInt"); }
+            public String read(int line, int ordinal, String kind) {
+                String value = prompt.read(line, ordinal, kind);
+                if (value != null) {
+                    if (transcript.length() > 0 && transcript.charAt(transcript.length()-1) != '\n') transcript.append('\n');
+                    transcript.append(value).append('\n');
+                }
+                return value;
+            }
         };
         LemonVm vm = new LemonVm(script, new java.io.ByteArrayInputStream(input.getBytes(java.nio.charset.StandardCharsets.UTF_8)), record);
         vm.setInstructionLimit(finishExecution ? LemonVm.DEFAULT_INSTRUCTION_LIMIT : maxSteps);
         vm.setOutputListener(outputListener);
+        // Studio can read its own unsaved buffer, never arbitrary host files.
+        vm.setTextReader(path -> {
+            if (!path.equals(className + ".lemon"))
+                throw new IllegalArgumentException("Studio only exposes " + className + ".lemon");
+            return sourceText;
+        });
 
         Map<Integer, Integer> lineHits = new TreeMap<Integer, Integer>();
+        // Reuse the exact compilation data on the first live stop, without compiling or executing twice.
+        int compiledEnd = json.length();
         json.key("vmTrace").beginObject();
 
         json.key("steps").beginArray();
 
+        DebugPrompt debug = prompt instanceof DebugPrompt ? (DebugPrompt) prompt : null;
+        boolean sentInstructions = false;
+        int[] entries = new int[script.getInstrStream().length];
+        // Every emitted control transfer has a fixed basic block destination.
+        int[] edgeHits = new int[entries.length], destinations = new int[entries.length];
         int stepIndex = 0;
         String runtimeError = null;
         boolean completed = false;
@@ -958,24 +1029,35 @@ public final class StudioEngine {
         try {
             vm.initForStepping();
             // Record Step 0 (Initial state at main entry)
-            writeVmSnapshot(json, vm, funcSlotMeta, stepIndex, "Entry: void main()");
+            writeVmSnapshot(json, vm, funcSlotMeta, stepIndex, "Entry: void main()", false);
 
-            while (script.isRunning() && stepIndex < maxSteps) {
+            while (script.isRunning() && (stepIndex < maxSteps || finishExecution)) {
                 int pcBefore = script.getPc();
                 Instruction currentInstr = script.getCurrentInstr();
                 SourceSpan span = currentInstr.getSourceSpan();
-                if (span != null && span.isKnown()) {
-                    int line = span.getStartLine();
-                    Integer prev = lineHits.get(line);
-                    lineHits.put(line, prev == null ? 1 : prev + 1);
+                int sourceLine = span != null && span.isKnown() ? span.getStartLine() : 0;
+                if (debug != null && debug.shouldStop(stepIndex, pcBefore, sourceLine, script.getStack().getFrameIndex())) {
+                    JsonBuilder frame = new JsonBuilder();
+                    writeVmSnapshot(frame, vm, funcSlotMeta, stepIndex, "断点或单步 · PC=" + pcBefore, true);
+                    debug.suspended(frame.toString(), sentInstructions ? "{}" : json.closedObjectPrefix(compiledEnd));
+                    sentInstructions = true;
                 }
-                String executedDesc = String.format("PC=%04d %s", pcBefore, currentInstr.toString());
+                if (currentInstr.isBlockEntry()) entries[pcBefore]++;
+                String executedDesc = stepIndex < maxSteps ? String.format("PC=%04d %s", pcBefore, currentInstr.toString()) : "";
                 vm.step();
-                if (currentInstr.getOpcode() == site.ilemon.vm.Opcode.READ_INT) executedDesc += " · " + vm.lastRead();
+                if (script.isRunning() && script.getCurrentInstr().isBlockEntry()
+                        && currentInstr.getOpcode()!=site.ilemon.vm.Opcode.CALL
+                        && currentInstr.getOpcode()!=site.ilemon.vm.Opcode.RET
+                        && currentInstr.getFunctionName().equals(script.getCurrentInstr().getFunctionName())) {
+                    edgeHits[pcBefore]++;
+                    destinations[pcBefore] = script.getPc();
+                }
+                if (stepIndex >= maxSteps) { stepIndex++; continue; }
+                if (sourceLine > 0) lineHits.merge(sourceLine,1,Integer::sum);
+                if (currentInstr.getOpcode().name().startsWith("READ_")) executedDesc += " · " + vm.lastRead();
                 stepIndex++;
-                writeVmSnapshot(json, vm, funcSlotMeta, stepIndex, executedDesc);
+                writeVmSnapshot(json, vm, funcSlotMeta, stepIndex, executedDesc, false);
             }
-            while (finishExecution && script.isRunning()) vm.step();
             completed = !script.isRunning();
         } catch (VmException e) {
             runtimeError = e.getDiagnostic();
@@ -993,11 +1075,25 @@ public final class StudioEngine {
             diagnostics.add(new StudioDiagnostic("RUNTIME", errLine, errCol, errLine, errCol + 1, runtimeError));
         }
 
+        // Preserve the faulting PC even when the contiguous replay buffer is full.
+        if (runtimeError != null && stepIndex > maxSteps)
+            writeVmSnapshot(json, vm, funcSlotMeta, stepIndex, runtimeError, true);
         json.endArray(); // end steps
+        json.key("flowCounts").beginArray();
+        for (int pc=0; pc<entries.length; pc++) {
+            Instruction ins = script.getInstrStream()[pc];
+            if (entries[pc]>0) json.beginObject().field("function",ins.getFunctionName())
+                    .field("from",ins.getBlockLabel()).field("count",entries[pc]).endObject();
+            if (edgeHits[pc]>0) json.beginObject().field("function",ins.getFunctionName())
+                    .field("from",ins.getBlockLabel()).field("to",script.getInstrStream()[destinations[pc]].getBlockLabel())
+                    .field("count",edgeHits[pc]).endObject();
+        }
+        json.endArray();
         json.field("input", transcript.toString());
         json.field("completed", completed);
-        json.field("stepCount", stepIndex);
-        json.field("traceTruncated", vm.getInstructionCount() > stepIndex);
+        json.field("stepCount", Math.min(stepIndex, maxSteps));
+        json.field("executedSteps", stepIndex);
+        json.field("traceTruncated", vm.getInstructionCount() > Math.min(stepIndex, maxSteps));
         json.field("output", vm.getOutput());
         if (runtimeError != null) {
             json.field("runtimeError", runtimeError);
@@ -1018,7 +1114,7 @@ public final class StudioEngine {
                                         LemonVm vm,
                                         Map<String, Map<Integer, SlotMeta>> funcSlotMeta,
                                         int stepIndex,
-                                        String eventDesc) {
+                                        String eventDesc, boolean standalone) {
         Script script = vm.getScript();
         RuntimeStack stack = script.getStack();
         int pc = script.getPc();
@@ -1060,6 +1156,7 @@ public final class StudioEngine {
         for (FrameWindow fw : frames) {
             json.beginObject();
             json.field("funcName", fw.funcName);
+            json.field("callStep", stack.getValue(fw.frameIndex).callStep);
             json.field("frameIndex", fw.frameIndex);
             json.field("oldFrameIndex", fw.oldFrameIndex);
             json.field("lowSlot", fw.lowSlot);
@@ -1107,6 +1204,19 @@ public final class StudioEngine {
             json.field("ref", ref);
             json.field("elementType", arr.getElementType().name());
             json.field("length", arr.getLength());
+            // Beyond the 64-element preview, a contiguous trace only needs write deltas.
+            // A live stop may skip millions of writes, so send an independent bounded page set.
+            if (standalone && arr.getLength() > 64) {
+                json.key("tail").beginArray();
+                for (int i = 64; i < Math.min(arr.getLength(), 16384); ++i)
+                    json.value(formatRuntimeValue(arr.get(i)));
+                json.endArray();
+            }
+            if (vm.getAccessIndex() >= 0 && vm.getAccessRef() == ref) {
+                json.field("access", vm.getAccessIndex());
+                json.field("write", vm.isAccessWrite());
+                json.field("accessValue", formatRuntimeValue(arr.get(vm.getAccessIndex())));
+            }
             json.key("elements").beginArray();
             int limit = Math.min(arr.getLength(), 64);
             for (int i = 0; i < limit; i++) {
@@ -1177,7 +1287,11 @@ public final class StudioEngine {
             case BOOL:
                 return String.valueOf(v.boolValue);
             case STRING:
-                return "\"" + escapeDisplay(v.stringValue) + "\"";
+                // Do not serialize an entire source buffer for every slot in every step.
+                String text = v.stringValue;
+                if (text.length() <= 256) return "\"" + escapeDisplay(text) + "\"";
+                int end = Character.isHighSurrogate(text.charAt(255)) ? 255 : 256;
+                return "\"" + escapeDisplay(text.substring(0, end)) + "…\" (length=" + text.length() + ")";
             case ARRAY_REF:
                 return "@Heap#" + v.arrayRef;
             case INSTR_INDEX:

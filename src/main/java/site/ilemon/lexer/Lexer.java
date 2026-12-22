@@ -396,6 +396,9 @@ public class Lexer {
 
     private void validateIntegerRange(String text, int startLine, int startColumn) {
         try {
+            // Only the parser can distinguish unary minus from binary subtraction.
+            if ("2147483648".equals(text) && !tokens.isEmpty()
+                    && tokens.get(tokens.size()-1).getKind() == TokenKind.Sub) return;
             IntegerLiterals.parse(text);
         } catch (NumberFormatException e) {
             throw lexicalError("integer literal out of range '" + text + "'",

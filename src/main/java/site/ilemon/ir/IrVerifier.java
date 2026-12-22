@@ -388,6 +388,72 @@ public final class IrVerifier {
                 requireType(instruction.getOperands().get(0), IrType.BOOL, instruction);
                 requireLabel(instruction);
                 break;
+            case ARR_INDEX:
+            case MATRIX_SIZE:
+            case MATRIX_INDEX:
+                requireResult(instruction);
+                requireOperandCount(instruction, instruction.getOpcode() == IrOpcode.MATRIX_INDEX ? 4 : 2);
+                requireType(instruction.getResult(), IrType.INT, instruction);
+                for (IrValue arg : instruction.getOperands()) requireType(arg, IrType.INT, instruction);
+                break;
+            case READ_DOUBLE:
+                requireResult(instruction);
+                requireOperandCount(instruction, 0);
+                requireType(instruction.getResult(), IrType.DOUBLE, instruction);
+                break;
+            case READ_CHAR:
+                requireResult(instruction);
+                requireOperandCount(instruction, 0);
+                requireType(instruction.getResult(), IrType.INT, instruction);
+                break;
+            case READ_LINE:
+                requireResult(instruction);
+                requireOperandCount(instruction, 0);
+                requireType(instruction.getResult(), IrType.STRING, instruction);
+                break;
+            case READ_TEXT:
+            case STR_SLICE:
+                requireResult(instruction);
+                requireOperandCount(instruction, instruction.getOpcode() == IrOpcode.READ_TEXT ? 1 : 3);
+                requireType(instruction.getResult(), IrType.STRING, instruction);
+                requireType(instruction.getOperands().get(0), IrType.STRING, instruction);
+                for (int n = 1; n < instruction.getOperands().size(); n++)
+                    requireType(instruction.getOperands().get(n), IrType.INT, instruction);
+                break;
+            case IS_LETTER:
+            case IS_DIGIT:
+                requireResult(instruction);
+                requireOperandCount(instruction, 1);
+                requireType(instruction.getResult(), IrType.BOOL, instruction);
+                requireType(instruction.getOperands().get(0), IrType.INT, instruction);
+                break;
+            case STR_CAT:
+                requireResult(instruction);
+                requireOperandCount(instruction, 2);
+                requireType(instruction.getResult(), IrType.STRING, instruction);
+                requireType(instruction.getOperands().get(0), IrType.STRING, instruction);
+                requireType(instruction.getOperands().get(1), IrType.STRING, instruction);
+                break;
+            case STR_EQ:
+                requireResult(instruction);
+                requireOperandCount(instruction, 2);
+                requireType(instruction.getResult(), IrType.BOOL, instruction);
+                requireType(instruction.getOperands().get(0), IrType.STRING, instruction);
+                requireType(instruction.getOperands().get(1), IrType.STRING, instruction);
+                break;
+            case STR_LEN:
+                requireResult(instruction);
+                requireOperandCount(instruction, 1);
+                requireType(instruction.getResult(), IrType.INT, instruction);
+                requireType(instruction.getOperands().get(0), IrType.STRING, instruction);
+                break;
+            case STR_AT:
+                requireResult(instruction);
+                requireOperandCount(instruction, 2);
+                requireType(instruction.getResult(), IrType.INT, instruction);
+                requireType(instruction.getOperands().get(0), IrType.STRING, instruction);
+                requireType(instruction.getOperands().get(1), IrType.INT, instruction);
+                break;
             case READ_INT:
                 requireResult(instruction);
                 requireOperandCount(instruction, 0);

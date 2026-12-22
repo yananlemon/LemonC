@@ -8,6 +8,9 @@ public final class JsonBuilder {
     private final boolean[] needsCommaStack = new boolean[64];
     private int depth = 0;
 
+    int length() { return sb.length(); }
+    String closedObjectPrefix(int end) { return sb.substring(0,end) + "}"; }
+
     public JsonBuilder beginObject() {
         beforeValue();
         sb.append('{');

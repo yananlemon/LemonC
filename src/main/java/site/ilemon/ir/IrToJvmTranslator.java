@@ -72,7 +72,10 @@ public class IrToJvmTranslator {
         for (IrBlock block : function.getBlocks()) {
             emit(new Ast.Stmt.LabelJ(labelFor(block.getLabel())));
             for (IrInstruction instruction : block.getInstructions()) {
+                int first = stmts.size();
                 translateInstruction(instruction);
+                for (int i = first; i < stmts.size(); ++i)
+                    stmts.get(i).origin = instruction.getSourceSpan();
             }
         }
 
@@ -145,10 +148,36 @@ public class IrToJvmTranslator {
                 emit(new Ast.Stmt.Ldc(0));
                 emit(new Ast.Stmt.Ificmpeq(labelFor(instruction.getLabelTarget())));
                 break;
+            case ARR_INDEX:
+            case MATRIX_SIZE:
+            case MATRIX_INDEX:
+            case READ_TEXT:
+            case STR_SLICE:
+            case IS_LETTER:
+            case IS_DIGIT:
+            case STR_CAT:
+            case STR_EQ:
+            case STR_LEN:
+            case STR_AT:
+            {
+                List<Ast.Type.T> types = new ArrayList<>();
+                for (IrValue arg : instruction.getOperands()) {
+                    loadValue(arg);
+                    types.add(toJvmType(typeOf(arg)));
+                }
+                emit(new Ast.Stmt.Invokestatic("$" + instruction.getOpcode().name(), types, toJvmType(instruction.getType())));
+                storeVReg(instruction.getResult());
+                break;
+            }
+            case READ_DOUBLE:
+            case READ_CHAR:
+            case READ_LINE:
             case READ_INT:
                 emit(new Ast.Stmt.Ldc(instruction.getSourceSpan().getStartLine()));
                 emit(new Ast.Stmt.Ldc(instruction.getSourceSpan().getStartColumn()));
-                emit(new Ast.Stmt.Invokestatic("$lemonReadInt", java.util.Arrays.<Ast.Type.T>asList(new Ast.Type.Int(), new Ast.Type.Int()), new Ast.Type.Int()));
+                emit(new Ast.Stmt.Invokestatic("$lemonRead" + instruction.getOpcode().name().substring(5,6) +
+                        instruction.getOpcode().name().substring(6).toLowerCase(java.util.Locale.ROOT),
+                        java.util.Arrays.<Ast.Type.T>asList(new Ast.Type.Int(), new Ast.Type.Int()), toJvmType(instruction.getType())));
                 storeVReg(instruction.getResult());
                 break;
             case CALL:
@@ -419,14 +448,14 @@ public class IrToJvmTranslator {
         if (elementType == IrType.FLOAT) emit(new Ast.Stmt.Faload());
         else if (elementType == IrType.DOUBLE) emit(new Ast.Stmt.Daload());
         else if (elementType == IrType.BOOL) emit(new Ast.Stmt.Baload());
-        else emit(new Ast.Stmt.Iaload());
+        else emit(new Ast.Stmt.Iaload(elementType == IrType.STRING));
     }
 
     private void emitArrayStore(IrType elementType) {
         if (elementType == IrType.FLOAT) emit(new Ast.Stmt.Fastore());
         else if (elementType == IrType.DOUBLE) emit(new Ast.Stmt.Dastore());
         else if (elementType == IrType.BOOL) emit(new Ast.Stmt.Bastore());
-        else emit(new Ast.Stmt.Iastore());
+        else emit(new Ast.Stmt.Iastore(elementType == IrType.STRING));
     }
 
     private Map<Integer, Integer> allocateLocalSlots(IrFunction function) {
@@ -583,6 +612,7 @@ public class IrToJvmTranslator {
                 return new Ast.Type.FloatArray();
             case DOUBLE_ARRAY:
                 return new Ast.Type.DoubleArray();
+            case STRING_ARRAY: return new Ast.Type.StringArray();
             case BOOL_ARRAY:
                 return new Ast.Type.BoolArray();
             case VOID:
