@@ -1,0 +1,2277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>LemonC Teaching Studio v2.0 — Interactive Compiler &amp; VM Workbench</title>
+<style>
+  :root {
+    --bg-root: #070a12;
+    --bg-panel: #0d1322;
+    --bg-panel-alt: #121a2d;
+    --bg-card: #162038;
+    --bg-card-hover: #1d2a48;
+    --border-subtle: #1e2d4a;
+    --border-bright: #334e7d;
+    --text-primary: #e8eefc;
+    --text-secondary: #94a7cc;
+    --text-muted: #5c7099;
+    --accent-cyan: #22d3ee;
+    --accent-blue: #3b82f6;
+    --accent-purple: #a855f7;
+    --accent-emerald: #10b981;
+    --accent-amber: #f59e0b;
+    --accent-rose: #f43f5e;
+    --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    background: var(--bg-root);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+
+  /* ================= TOP NAVIGATION BAR ================= */
+  .topbar {
+    height: 52px;
+    background: linear-gradient(180deg, #131c31 0%, #0c1220 100%);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .brand-logo {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #f59e0b 0%, #22d3ee 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    color: #070a12;
+    font-family: var(--font-mono);
+    font-size: 16px;
+    box-shadow: 0 0 14px rgba(34, 211, 238, 0.35);
+  }
+
+  .brand-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    color: #fff;
+  }
+
+  .brand-sub {
+    font-size: 11px;
+    color: var(--accent-cyan);
+    font-family: var(--font-mono);
+    background: rgba(34, 211, 238, 0.12);
+    padding: 2px 7px;
+    border-radius: 99px;
+    border: 1px solid rgba(34, 211, 238, 0.3);
+  }
+
+  /* 6-Stage Pipeline Pills */
+  .pipeline-nav {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    background: #080d18;
+    padding: 4px 6px;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+  }
+
+  .stage-pill {
+    padding: 5px 11px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.16s ease;
+  }
+
+  .stage-pill:hover {
+    color: #fff;
+    background: rgba(59, 130, 246, 0.14);
+  }
+
+  .stage-pill.active {
+    color: #fff;
+    background: linear-gradient(135deg, rgba(59, 130, 246, 0.32), rgba(34, 211, 238, 0.22));
+    border-color: rgba(34, 211, 238, 0.55);
+    box-shadow: 0 0 12px rgba(34, 211, 238, 0.2);
+  }
+
+  .stage-num {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    opacity: 0.75;
+    background: rgba(255, 255, 255, 0.1);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  .stage-arrow {
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+
+  /* Right Controls in Topbar */
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .select-box {
+    background: var(--bg-card);
+    color: var(--text-primary);
+    border: 1px solid var(--border-bright);
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-family: var(--font-mono);
+    outline: none;
+    cursor: pointer;
+  }
+
+  .toggle-pill {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-bright);
+    padding: 5px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    color: var(--text-primary);
+  }
+
+  .toggle-pill.on {
+    border-color: var(--accent-amber);
+    background: rgba(245, 158, 11, 0.16);
+    color: #fde68a;
+  }
+
+  .toggle-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-muted);
+  }
+
+  .toggle-pill.on .toggle-dot {
+    background: var(--accent-amber);
+    box-shadow: 0 0 8px var(--accent-amber);
+  }
+
+  .btn-primary {
+    background: linear-gradient(135deg, #2563eb 0%, #0891b2 100%);
+    color: #fff;
+    border: 1px solid rgba(34, 211, 238, 0.5);
+    padding: 6px 13px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .btn-primary:hover {
+    filter: brightness(1.12);
+    box-shadow: 0 0 12px rgba(34, 211, 238, 0.35);
+  }
+
+  /* ================= MAIN 3-COLUMN WORKSPACE ================= */
+  .workspace {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 26% 41% 33%;
+    min-height: 0;
+    gap: 1px;
+    background: var(--border-subtle);
+  }
+
+  .pane {
+    background: var(--bg-panel);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    position: relative;
+  }
+
+  .pane-header {
+    height: 36px;
+    background: var(--bg-panel-alt);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    flex-shrink: 0;
+  }
+
+  .pane-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .pane-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: rgba(59, 130, 246, 0.18);
+    color: #93c5fd;
+    border: 1px solid rgba(59, 130, 246, 0.35);
+  }
+
+  /* ================= LEFT PANE: SOURCE EDITOR ================= */
+  .editor-wrapper {
+    flex: 1;
+    display: flex;
+    position: relative;
+    overflow: hidden;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 22px;
+  }
+
+  .editor-gutter {
+    width: 68px;
+    background: #090e1a;
+    border-right: 1px solid var(--border-subtle);
+    padding: 10px 0;
+    overflow: hidden;
+    flex-shrink: 0;
+    user-select: none;
+  }
+
+  .gutter-line {
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 6px;
+    font-size: 11px;
+    color: var(--text-muted);
+    cursor: pointer;
+    position: relative;
+  }
+
+  .gutter-line:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .bp-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: transparent;
+    transition: all 0.12s;
+  }
+
+  .gutter-line:hover .bp-dot {
+    background: rgba(244, 63, 94, 0.35);
+  }
+
+  .gutter-line.has-bp .bp-dot {
+    background: var(--accent-rose);
+    box-shadow: 0 0 6px var(--accent-rose);
+  }
+
+  .gutter-line.active-line {
+    background: rgba(245, 158, 11, 0.22);
+    color: #fde68a;
+    font-weight: 700;
+  }
+
+  .hit-badge {
+    font-size: 9px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+    line-height: 14px;
+  }
+
+  .editor-stage {
+    flex: 1;
+    position: relative;
+    overflow: auto;
+  }
+
+  .editor-backdrop {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: 10px 12px;
+    pointer-events: none;
+    white-space: pre;
+    min-height: 100%;
+  }
+
+  .code-line {
+    height: 22px;
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .code-line.exec-active {
+    background: linear-gradient(90deg, rgba(245, 158, 11, 0.24) 0%, rgba(245, 158, 11, 0.04) 100%);
+    border-left: 2px solid var(--accent-amber);
+    margin-left: -12px;
+    padding-left: 10px;
+  }
+
+  .code-line.span-highlight {
+    background: linear-gradient(90deg, rgba(34, 211, 238, 0.22) 0%, rgba(34, 211, 238, 0.03) 100%);
+    border-left: 2px solid var(--accent-cyan);
+    margin-left: -12px;
+    padding-left: 10px;
+  }
+
+  .code-line.err-line {
+    background: rgba(244, 63, 94, 0.18);
+    text-decoration: wavy underline var(--accent-rose);
+  }
+
+  .inline-debug-pill {
+    margin-left: 14px;
+    font-size: 11px;
+    padding: 0 8px;
+    height: 18px;
+    line-height: 18px;
+    border-radius: 4px;
+    background: rgba(16, 185, 129, 0.18);
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    color: #6ee7b7;
+    font-style: italic;
+  }
+
+  .editor-textarea {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    min-height: 600px;
+    background: transparent;
+    color: rgba(232, 238, 252, 0.88);
+    caret-color: var(--accent-cyan);
+    border: none;
+    outline: none;
+    resize: none;
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 22px;
+    white-space: pre;
+    overflow: hidden;
+    user-select: text;
+  }
+
+  /* Diagnostics Drawer under Editor */
+  .diagnostics-box {
+    max-height: 145px;
+    overflow-y: auto;
+    background: #090d17;
+    border-top: 1px solid var(--border-subtle);
+    padding: 8px 10px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .diag-item {
+    padding: 5px 8px;
+    border-radius: 5px;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    cursor: pointer;
+  }
+
+  .diag-item.err {
+    background: rgba(244, 63, 94, 0.14);
+    border: 1px solid rgba(244, 63, 94, 0.35);
+    color: #fda4af;
+  }
+
+  .diag-item.ok {
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    color: #6ee7b7;
+  }
+
+  /* ================= CENTER PANE: 2D AST CANVAS & PIPELINE VIEWS ================= */
+  .canvas-toolbar {
+    height: 36px;
+    background: #0a101d;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    gap: 8px;
+    font-size: 11px;
+  }
+
+  .sub-pills {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .sub-pill {
+    padding: 3px 9px;
+    border-radius: 5px;
+    background: var(--bg-card);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-subtle);
+    cursor: pointer;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .sub-pill.active {
+    background: rgba(34, 211, 238, 0.18);
+    color: var(--accent-cyan);
+    border-color: rgba(34, 211, 238, 0.5);
+  }
+
+  .canvas-container {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background-color: #070b14;
+    background-image: radial-gradient(#1e2d4a 1px, transparent 1px);
+    background-size: 20px 20px;
+    cursor: grab;
+  }
+
+  .canvas-container:active {
+    cursor: grabbing;
+  }
+
+  .ast-svg-layer {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* AST Minimap & Legend */
+  .canvas-legend {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    background: rgba(13, 19, 34, 0.9);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--border-bright);
+    border-radius: 8px;
+    padding: 7px 11px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    pointer-events: none;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .legend-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+  }
+
+  .node-inspector-card {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 265px;
+    background: rgba(16, 24, 44, 0.94);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--accent-cyan);
+    border-radius: 9px;
+    padding: 10px 12px;
+    font-size: 11px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    display: none;
+  }
+
+  /* Alternate Center Views (Tokens, Backpatch, Dual Backend) */
+  .center-alt-view {
+    flex: 1;
+    overflow: auto;
+    padding: 12px;
+    display: none;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  .dual-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    height: 100%;
+  }
+
+  .code-card {
+    background: #090e1a;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .code-card-head {
+    padding: 7px 10px;
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border-subtle);
+    font-weight: 700;
+    font-size: 11px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .code-card-body {
+    padding: 10px;
+    overflow: auto;
+    white-space: pre;
+    flex: 1;
+    color: #cbd5e1;
+    line-height: 18px;
+  }
+
+  /* ================= RIGHT PANE: LEMONVM HARDWARE & MEMORY VISUALIZER ================= */
+  .vm-pane-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    position: relative;
+  }
+
+  /* 1. Registers & Control Unit */
+  .vm-registers {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    padding: 8px 10px;
+    background: #090e19;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .reg-box {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 5px 8px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .reg-box.retval-box {
+    border-color: rgba(16, 185, 129, 0.5);
+    background: rgba(16, 185, 129, 0.12);
+  }
+
+  .reg-name {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text-secondary);
+    font-weight: 700;
+  }
+
+  .reg-val {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: #fff;
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .reg-box.retval-box .reg-val {
+    color: #34d399;
+  }
+
+  /* 2. Time-Travel Scrubber Bar */
+  .vm-controls {
+    padding: 8px 10px;
+    background: var(--bg-panel-alt);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .vm-btn-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+  }
+
+  .vm-btns {
+    display: flex;
+    gap: 4px;
+  }
+
+  .vm-btn {
+    background: var(--bg-card);
+    color: var(--text-primary);
+    border: 1px solid var(--border-bright);
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .vm-btn:hover {
+    background: var(--bg-card-hover);
+    border-color: var(--accent-cyan);
+  }
+
+  .vm-btn.play-active {
+    background: rgba(16, 185, 129, 0.25);
+    border-color: var(--accent-emerald);
+    color: #6ee7b7;
+  }
+
+  .scrubber-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .scrubber-slider {
+    flex: 1;
+    accent-color: var(--accent-cyan);
+    cursor: pointer;
+  }
+
+  /* 3. Disassembly Stream (.lbc) */
+  .vm-disasm {
+    height: 128px;
+    overflow-y: auto;
+    background: #070b14;
+    border-bottom: 1px solid var(--border-subtle);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    padding: 4px 0;
+    flex-shrink: 0;
+  }
+
+  .disasm-row {
+    padding: 2px 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    color: var(--text-secondary);
+  }
+
+  .disasm-row:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .disasm-row.active-pc {
+    background: linear-gradient(90deg, rgba(34, 211, 238, 0.24) 0%, rgba(34, 211, 238, 0.04) 100%);
+    color: #fff;
+    font-weight: 700;
+    border-left: 3px solid var(--accent-cyan);
+  }
+
+  .pc-col {
+    color: var(--text-muted);
+    width: 42px;
+  }
+
+  .fn-col {
+    color: var(--accent-purple);
+    width: 68px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* 4. RuntimeStack & VmHeap Split Container with SVG Pointer Overlay */
+  .vm-memory-stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    position: relative;
+  }
+
+  .pointer-overlay-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 20;
+  }
+
+  .stack-section {
+    flex: 1.15;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .sub-header {
+    height: 26px;
+    background: #0d1526;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0 10px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .stack-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .frame-group {
+    border-left: 3px solid var(--accent-blue);
+    padding-left: 6px;
+    margin-bottom: 5px;
+    background: rgba(15, 23, 42, 0.45);
+    border-radius: 0 6px 6px 0;
+  }
+
+  .frame-group.top-frame {
+    border-left-color: var(--accent-cyan);
+    background: rgba(34, 211, 238, 0.05);
+  }
+
+  .frame-group-title {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--accent-cyan);
+    padding: 3px 4px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .slot-row {
+    display: grid;
+    grid-template-columns: 34px 40px 1fr 78px 92px;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+    border-radius: 4px;
+    background: rgba(22, 32, 56, 0.7);
+    border: 1px solid rgba(51, 78, 125, 0.35);
+  }
+
+  .slot-row.slot-changed {
+    border-color: var(--accent-amber);
+    background: rgba(245, 158, 11, 0.18);
+    box-shadow: 0 0 10px rgba(245, 158, 11, 0.2);
+  }
+
+  .slot-row.slot-marker {
+    background: rgba(168, 85, 247, 0.14);
+    border-color: rgba(168, 85, 247, 0.4);
+  }
+
+  .slot-row.slot-arrayref {
+    border-color: rgba(34, 211, 238, 0.65);
+    background: rgba(34, 211, 238, 0.12);
+  }
+
+  .slot-abs {
+    color: var(--text-muted);
+    font-size: 10px;
+  }
+
+  .slot-rel {
+    color: #93c5fd;
+    font-size: 10px;
+  }
+
+  .slot-label {
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .slot-type {
+    font-size: 9px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-secondary);
+  }
+
+  .slot-val {
+    font-weight: 700;
+    color: #fde68a;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 5. VmHeap & Console */
+  .heap-section {
+    flex: 0.85;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .heap-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .heap-card {
+    background: rgba(16, 28, 48, 0.85);
+    border: 1px solid rgba(34, 211, 238, 0.45);
+    border-radius: 7px;
+    padding: 6px 9px;
+  }
+
+  .heap-card-title {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent-cyan);
+    margin-bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .heap-cells {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .heap-cell {
+    background: #080d18;
+    border: 1px solid var(--border-bright);
+    border-radius: 5px;
+    padding: 3px 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .heap-cell.cell-changed {
+    border-color: var(--accent-cyan);
+    background: rgba(34, 211, 238, 0.22);
+    box-shadow: 0 0 10px rgba(34, 211, 238, 0.35);
+  }
+
+  .cell-idx {
+    color: var(--text-muted);
+    font-size: 10px;
+  }
+
+  .cell-val {
+    color: #fff;
+    font-weight: 700;
+  }
+
+  /* 6. Console Output Footer */
+  .console-footer {
+    height: 76px;
+    background: #060911;
+    border-top: 1px solid var(--border-subtle);
+    padding: 6px 10px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    overflow-y: auto;
+    flex-shrink: 0;
+  }
+
+  .console-label {
+    font-size: 9px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 3px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .console-stdout {
+    color: #34d399;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  /* Token & Backpatch Table Styling */
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+  }
+
+  .data-table th, .data-table td {
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    text-align: left;
+  }
+
+  .data-table th {
+    background: var(--bg-card);
+    color: var(--text-secondary);
+    position: sticky;
+    top: 0;
+  }
+
+  .data-table tr:hover {
+    background: rgba(59, 130, 246, 0.1);
+  }
+</style>
+</head>
+<body>
+
+  <!-- ================= TOP BAR ================= -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">L</div>
+      <div>
+        <div class="brand-title">LemonC Teaching Studio</div>
+      </div>
+      <span class="brand-sub">v2.0 Desktop Workbench</span>
+    </div>
+
+    <!-- 6-Stage Interactive Pipeline Switcher -->
+    <nav class="pipeline-nav">
+      <button class="stage-pill" data-view="tokens" onclick="switchCenterView('tokens')">
+        <span class="stage-num">1</span> Lexer Tokens
+      </button>
+      <span class="stage-arrow">→</span>
+      <button class="stage-pill active" data-view="ast" onclick="switchCenterView('ast')">
+        <span class="stage-num">2</span> 2D Typed-AST &amp; Fold ⚡
+      </button>
+      <span class="stage-arrow">→</span>
+      <button class="stage-pill" data-view="cfg" onclick="switchCenterView('cfg')">
+        <span class="stage-num">3</span> CFG Flow Graph
+      </button>
+      <span class="stage-arrow">→</span>
+      <button class="stage-pill" data-view="backpatch" onclick="switchCenterView('backpatch')">
+        <span class="stage-num">4</span> Backpatch Trace
+      </button>
+      <span class="stage-arrow">→</span>
+      <button class="stage-pill" data-view="dual" onclick="switchCenterView('dual')">
+        <span class="stage-num">5</span> JVM .il vs VM .lbc
+      </button>
+    </nav>
+
+    <div class="top-actions">
+      <select id="exampleSelect" class="select-box" onchange="onSelectExample()"></select>
+      <div id="optToggle" class="toggle-pill on" onclick="toggleOptimizer()" title="开启/关闭 AstOptimizer 常量折叠与死分支剪枝">
+        <span class="toggle-dot"></span>
+        <span id="optToggleText">AstOptimizer: ON ⚡</span>
+      </div>
+      <button class="btn-primary" onclick="compileAndTrace()">▶ Compile &amp; Trace</button>
+    </div>
+  </header>
+
+  <!-- ================= MAIN 3-COLUMN WORKSPACE ================= -->
+  <main class="workspace">
+
+    <!-- LEFT PANE: SOURCE CODE EDITOR -->
+    <section class="pane">
+      <div class="pane-header">
+        <div class="pane-title">
+          <span>Source Editor</span>
+          <span id="classBadge" class="pane-badge">StudioShowcase.lemon</span>
+        </div>
+        <span style="font-size:10px;color:var(--text-muted)">Click gutter to set breakpoint</span>
+      </div>
+
+      <div class="editor-wrapper">
+        <div id="editorGutter" class="editor-gutter"></div>
+        <div id="editorStage" class="editor-stage" onscroll="syncGutterScroll()">
+          <div id="editorBackdrop" class="editor-backdrop"></div>
+          <textarea id="sourceTextarea" class="editor-textarea" spellcheck="false"
+                    oninput="onEditorInput()" onclick="onEditorCursorMove()" onkeyup="onEditorCursorMove()"></textarea>
+        </div>
+      </div>
+
+      <div id="diagnosticsBox" class="diagnostics-box"></div>
+    </section>
+
+    <!-- CENTER PANE: 2D TYPED-AST NODE GRAPH & PIPELINE INSPECTOR -->
+    <section class="pane">
+      <div class="pane-header">
+        <div class="pane-title">
+          <span id="centerPaneTitle">Interactive 2D Typed-AST Canvas</span>
+          <span id="astStatsBadge" class="pane-badge">0 nodes</span>
+        </div>
+        <div class="sub-pills">
+          <select id="methodFilterSelect" class="select-box" style="padding:2px 7px;font-size:11px" onchange="renderActiveCenterView()">
+            <option value="ALL">All Methods</option>
+          </select>
+          <button class="sub-pill" onclick="resetCanvasZoom()">Reset View</button>
+          <button class="sub-pill" onclick="zoomCanvas(1.2)">＋</button>
+          <button class="sub-pill" onclick="zoomCanvas(0.83)">－</button>
+        </div>
+      </div>
+
+      <div id="astToolbar" class="canvas-toolbar">
+        <div class="sub-pills">
+          <button id="btnAstOptDiff" class="sub-pill active" onclick="setAstTreeMode('opt_diff')">
+            Optimized Typed-AST + Ghost Fold Diff ⚡
+          </button>
+          <button id="btnAstRaw" class="sub-pill" onclick="setAstTreeMode('raw')">
+            Unoptimized Typed-AST
+          </button>
+        </div>
+        <span style="color:var(--text-muted)">Drag to pan • Wheel to zoom • Click node to highlight source &amp; bytecode</span>
+      </div>
+
+      <!-- 2D Interactive SVG Canvas (used by Typed-AST and CFG Graph) -->
+      <div id="canvasContainer" class="canvas-container">
+        <svg id="mainCanvasSvg" class="ast-svg-layer"></svg>
+
+        <div id="canvasLegend" class="canvas-legend">
+          <div class="legend-item"><span class="legend-swatch" style="background:#9333ea"></span>Decl / Method</div>
+          <div class="legend-item"><span class="legend-swatch" style="background:#2563eb"></span>Stmt / Control</div>
+          <div class="legend-item"><span class="legend-swatch" style="background:#059669"></span>Typed Expr</div>
+          <div class="legend-item"><span class="legend-swatch" style="background:#d97706"></span>Literal</div>
+          <div class="legend-item"><span class="legend-swatch" style="background:#f59e0b;border:1px dashed #fff"></span>⚡ Folded Ghost</div>
+        </div>
+
+        <div id="nodeInspectorCard" class="node-inspector-card"></div>
+      </div>
+
+      <!-- Alternative Table/Code Views for Tokens, Backpatch, Dual Backend -->
+      <div id="centerAltView" class="center-alt-view"></div>
+    </section>
+
+    <!-- RIGHT PANE: LEMONVM HARDWARE & MEMORY VISUALIZER -->
+    <section class="pane">
+      <div class="pane-header">
+        <div class="pane-title">
+          <span>LemonVM Hardware &amp; Memory Engine</span>
+          <span id="vmStatusBadge" class="pane-badge">READY</span>
+        </div>
+        <span id="irVerifyBadge" style="font-size:10px;color:#34d399;font-family:var(--font-mono)">IrVerifier: Passed ✓</span>
+      </div>
+
+      <div class="vm-pane-body">
+        <!-- 1. Registers Bar -->
+        <div class="vm-registers">
+          <div class="reg-box">
+            <span class="reg-name">PC (Instr)</span>
+            <span id="regPc" class="reg-val">0000</span>
+          </div>
+          <div class="reg-box">
+            <span class="reg-name">FP (FrameIdx)</span>
+            <span id="regFp" class="reg-val">0</span>
+          </div>
+          <div class="reg-box">
+            <span class="reg-name">SP (TopIdx)</span>
+            <span id="regSp" class="reg-val">0</span>
+          </div>
+          <div class="reg-box retval-box">
+            <span class="reg-name">_RetVal Reg</span>
+            <span id="regRetVal" class="reg-val">&lt;uninit&gt;</span>
+          </div>
+        </div>
+
+        <!-- 2. Time-Travel Controls & Scrubber -->
+        <div class="vm-controls">
+          <div class="vm-btn-row">
+            <div class="vm-btns">
+              <button class="vm-btn" onclick="vmFirstStep()" title="回到第 0 步">⏮ Reset</button>
+              <button class="vm-btn" onclick="vmStepDelta(-1)" title="时间旅行：倒退一步">◀ Step Back</button>
+              <button class="vm-btn" onclick="vmStepDelta(1)" title="单步前进 (Step Into)">▶ Step Into</button>
+              <button class="vm-btn" onclick="vmStepOver()" title="跨过当前行/函数 (Step Over)">⏭ Next Line</button>
+              <button id="btnAutoPlay" class="vm-btn" onclick="toggleAutoPlay()">⏯ Play</button>
+              <button class="vm-btn" onclick="vmRunToBreakpointOrEnd()" title="运行至断点或结束">⏩ Run</button>
+            </div>
+            <span id="stepCounterLabel" style="font-family:var(--font-mono);font-size:11px;color:var(--accent-cyan)">Step 0 / 0</span>
+          </div>
+          <div class="scrubber-row">
+            <span style="color:var(--text-muted)">Timeline</span>
+            <input id="stepSlider" type="range" class="scrubber-slider" min="0" max="0" value="0" oninput="onScrubberInput(this.value)" />
+          </div>
+        </div>
+
+        <!-- 3. Disassembly Stream (.lbc) -->
+        <div id="vmDisasmList" class="vm-disasm"></div>
+
+        <!-- 4. Stack & Heap Memory Stage with SVG Pointer Arrows -->
+        <div id="vmMemoryStage" class="vm-memory-stage">
+          <svg id="pointerOverlaySvg" class="pointer-overlay-svg"></svg>
+
+          <!-- RuntimeStack Physical Slot Inspector -->
+          <div class="stack-section">
+            <div class="sub-header">
+              <span>RuntimeStack — Dual-Coordinate Frame Slots</span>
+              <span id="frameCountLabel" style="color:var(--accent-cyan)">0 Active Frames</span>
+            </div>
+            <div id="stackListContainer" class="stack-list" onscroll="drawStackToHeapPointers()"></div>
+          </div>
+
+          <!-- VmHeap Dynamic Array Memory -->
+          <div class="heap-section">
+            <div class="sub-header">
+              <span>VmHeap — Dynamic Array Objects &amp; Pointers</span>
+              <span id="heapCountLabel" style="color:var(--accent-cyan)">0 Heap Arrays</span>
+            </div>
+            <div id="heapListContainer" class="heap-body" onscroll="drawStackToHeapPointers()"></div>
+          </div>
+        </div>
+
+        <!-- 5. Live Stdout Console -->
+        <div class="console-footer">
+          <div class="console-label">
+            <span>Stdout Console (Time-Synchronized)</span>
+            <span id="lastEventLabel" style="color:var(--accent-amber)">Entry</span>
+          </div>
+          <div id="consoleStdout" class="console-stdout"></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+<script>
+  // ================= GLOBAL STATE =================
+  let examplesList = [];
+  let compileData = null;
+  let optimizeEnabled = true;
+  let centerViewMode = 'ast';      // 'ast' | 'cfg' | 'tokens' | 'backpatch' | 'dual'
+  let astTreeMode = 'opt_diff';    // 'opt_diff' | 'raw'
+  let currentStepIdx = 0;
+  let breakpoints = new Set();     // Source line numbers
+  let highlightedSpan = null;      // {startLine, endLine}
+  let selectedAstNodeId = null;
+  let autoPlayTimer = null;
+  let debounceTimer = null;
+
+  // 2D Canvas Pan/Zoom state
+  let panX = 40;
+  let panY = 36;
+  let zoomScale = 0.88;
+  let isDraggingCanvas = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+
+  // ================= INITIALIZATION =================
+  window.addEventListener('DOMContentLoaded', () => {
+    setupCanvasPanZoom();
+    window.addEventListener('resize', () => {
+      renderActiveCenterView();
+      drawStackToHeapPointers();
+    });
+    loadExamples();
+  });
+
+  async function loadExamples() {
+    try {
+      const resp = await fetch('/api/examples');
+      const data = await resp.json();
+      examplesList = data.examples || [];
+      const sel = document.getElementById('exampleSelect');
+      sel.innerHTML = '';
+      examplesList.forEach((ex, idx) => {
+        const opt = document.createElement('option');
+        opt.value = idx;
+        opt.textContent = ex.name;
+        sel.appendChild(opt);
+      });
+      if (examplesList.length > 0) {
+        document.getElementById('sourceTextarea').value = examplesList[0].source;
+        document.getElementById('classBadge').textContent = examplesList[0].name;
+        await compileAndTrace();
+      }
+    } catch (e) {
+      console.error('Failed to load examples:', e);
+    }
+  }
+
+  function onSelectExample() {
+    const sel = document.getElementById('exampleSelect');
+    const ex = examplesList[Number(sel.value)];
+    if (!ex) return;
+    stopAutoPlay();
+    breakpoints.clear();
+    highlightedSpan = null;
+    document.getElementById('sourceTextarea').value = ex.source;
+    document.getElementById('classBadge').textContent = ex.name;
+    compileAndTrace();
+  }
+
+  function toggleOptimizer() {
+    optimizeEnabled = !optimizeEnabled;
+    const pill = document.getElementById('optToggle');
+    const txt = document.getElementById('optToggleText');
+    if (optimizeEnabled) {
+      pill.classList.add('on');
+      txt.textContent = 'AstOptimizer: ON ⚡';
+    } else {
+      pill.classList.remove('on');
+      txt.textContent = 'AstOptimizer: OFF';
+    }
+    compileAndTrace();
+  }
+
+  function onEditorInput() {
+    renderEditorBackdrop();
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      compileAndTrace(true);
+    }, 320);
+  }
+
+  function onEditorCursorMove() {
+    const ta = document.getElementById('sourceTextarea');
+    const textUpToCursor = ta.value.substring(0, ta.selectionStart);
+    const line = textUpToCursor.split('\n').length;
+    highlightedSpan = { startLine: line, endLine: line + 1 };
+    renderEditorBackdrop();
+  }
+
+  function syncGutterScroll() {
+    const stage = document.getElementById('editorStage');
+    const gutter = document.getElementById('editorGutter');
+    gutter.scrollTop = stage.scrollTop;
+  }
+
+  // ================= COMPILER API CALL =================
+  async function compileAndTrace(preserveStep = false) {
+    const source = document.getElementById('sourceTextarea').value;
+    try {
+      const resp = await fetch('/api/compile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: source,
+          optimize: optimizeEnabled,
+          maxSteps: 1500
+        })
+      });
+      compileData = await resp.json();
+
+      populateMethodFilter();
+      const maxSteps = (compileData.vmTrace && compileData.vmTrace.steps)
+        ? Math.max(0, compileData.vmTrace.steps.length - 1) : 0;
+      if (!preserveStep || currentStepIdx > maxSteps) {
+        currentStepIdx = maxSteps > 0 ? Math.min(8, maxSteps) : 0;
+      }
+
+      const slider = document.getElementById('stepSlider');
+      slider.max = maxSteps;
+      slider.value = currentStepIdx;
+
+      document.getElementById('irVerifyBadge').textContent =
+        compileData.irVerified ? 'IrVerifier: Passed ✓' : 'IrVerifier: Halted';
+      document.getElementById('irVerifyBadge').style.color =
+        compileData.irVerified ? '#34d399' : '#f43f5e';
+
+      renderDiagnostics();
+      renderDisassembly();
+      renderVmStep(currentStepIdx);
+      renderActiveCenterView();
+    } catch (e) {
+      console.error('Compile failed:', e);
+    }
+  }
+
+  function populateMethodFilter() {
+    const sel = document.getElementById('methodFilterSelect');
+    const prev = sel.value;
+    sel.innerHTML = '<option value="ALL">All Methods</option>';
+    if (compileData && compileData.typedAst && compileData.typedAst.children) {
+      compileData.typedAst.children.forEach(m => {
+        const opt = document.createElement('option');
+        const name = (m.label || '').split('(')[0].split(' ').pop();
+        opt.value = name;
+        opt.textContent = 'fn ' + m.label;
+        sel.appendChild(opt);
+      });
+    }
+    if ([...sel.options].some(o => o.value === prev)) {
+      sel.value = prev;
+    }
+  }
+
+  // ================= EDITOR GUTTER & BACKDROP =================
+  function renderEditorBackdrop() {
+    const source = document.getElementById('sourceTextarea').value;
+    const lines = source.split('\n');
+    const gutter = document.getElementById('editorGutter');
+    const backdrop = document.getElementById('editorBackdrop');
+
+    const activeVmLine = getCurrentVmSourceLine();
+    const lineHits = (compileData && compileData.vmTrace && compileData.vmTrace.lineHits) || {};
+    const errLines = new Set();
+    if (compileData && compileData.diagnostics) {
+      compileData.diagnostics.forEach(d => errLines.add(d.startLine));
+    }
+
+    // Extract live local variable values for inline debug pills
+    const frameVarsByLine = computeInlineDebugVariables(lines, activeVmLine);
+
+    let gutterHtml = '';
+    let backdropHtml = '';
+
+    for (let i = 0; i < lines.length; i++) {
+      const lineNo = i + 1;
+      const isBp = breakpoints.has(lineNo);
+      const isExec = (lineNo === activeVmLine);
+      const isSpan = highlightedSpan && lineNo >= highlightedSpan.startLine && lineNo < highlightedSpan.endLine;
+      const isErr = errLines.has(lineNo);
+      const hits = lineHits[String(lineNo)];
+
+      gutterHtml += `<div class="gutter-line ${isBp ? 'has-bp' : ''} ${isExec ? 'active-line' : ''}" onclick="toggleBreakpoint(${lineNo})">`
+        + `<span class="bp-dot"></span>`
+        + `<span>${lineNo}</span>`
+        + `${hits ? `<span class="hit-badge">×${hits}</span>` : '<span></span>'}`
+        + `</div>`;
+
+      const inlinePill = frameVarsByLine[lineNo]
+        ? `<span class="inline-debug-pill">// ${escapeHtml(frameVarsByLine[lineNo])}</span>`
+        : '';
+
+      backdropHtml += `<div class="code-line ${isExec ? 'exec-active' : ''} ${isSpan ? 'span-highlight' : ''} ${isErr ? 'err-line' : ''}">`
+        + `<span style="color:transparent">${escapeHtml(lines[i])}</span>`
+        + inlinePill
+        + `</div>`;
+    }
+
+    gutter.innerHTML = gutterHtml;
+    backdrop.innerHTML = backdropHtml;
+
+    const ta = document.getElementById('sourceTextarea');
+    ta.style.height = Math.max(lines.length * 22 + 40, 500) + 'px';
+  }
+
+  function computeInlineDebugVariables(lines, activeVmLine) {
+    const map = {};
+    if (!compileData || !compileData.vmTrace || !compileData.vmTrace.steps) return map;
+    const step = compileData.vmTrace.steps[currentStepIdx];
+    if (!step || !step.stack || !step.frames || step.frames.length === 0) return map;
+
+    const topFrame = step.frames[step.frames.length - 1];
+    const activeVars = [];
+    step.stack.forEach(slot => {
+      if (slot.frameFp === topFrame.frameIndex && (slot.role === 'PARAM' || slot.role === 'LOCAL')) {
+        if (slot.value !== '<uninit>') {
+          const cleanName = slot.label.replace(/^(param|local)\s+/, '').replace(/\s+\(v\d+\)$/, '');
+          activeVars.push(`${cleanName} = ${slot.value}`);
+        }
+      }
+    });
+    if (activeVmLine > 0 && activeVars.length > 0) {
+      map[activeVmLine] = activeVars.join(' , ');
+    }
+    return map;
+  }
+
+  function toggleBreakpoint(lineNo) {
+    if (breakpoints.has(lineNo)) {
+      breakpoints.delete(lineNo);
+    } else {
+      breakpoints.add(lineNo);
+    }
+    renderEditorBackdrop();
+  }
+
+  function renderDiagnostics() {
+    const box = document.getElementById('diagnosticsBox');
+    if (!compileData) return;
+    const diags = compileData.diagnostics || [];
+    if (diags.length === 0) {
+      const foldedCount = countFoldedNodes(compileData.typedAst);
+      box.innerHTML = `<div class="diag-item ok">`
+        + `<span>✓</span>`
+        + `<span>Compilation &amp; LemonIR Verification Succeeded • ${foldedCount} AST Subtree(s) Constant-Folded by AstOptimizer</span>`
+        + `</div>`;
+      return;
+    }
+    box.innerHTML = diags.map(d =>
+      `<div class="diag-item err" onclick="focusSourceLine(${d.startLine})">`
+      + `<strong>[${escapeHtml(d.stage)} L${d.startLine}:${d.startColumn}]</strong>`
+      + `<span>${escapeHtml(d.message)}</span>`
+      + `</div>`
+    ).join('');
+  }
+
+  function focusSourceLine(lineNo) {
+    highlightedSpan = { startLine: lineNo, endLine: lineNo + 1 };
+    renderEditorBackdrop();
+  }
+
+  function countFoldedNodes(node) {
+    if (!node) return 0;
+    let c = node.folded ? 1 : 0;
+    if (node.children) {
+      node.children.forEach(ch => { c += countFoldedNodes(ch); });
+    }
+    return c;
+  }
+
+  // ================= CENTER PANE: 5 PIPELINE VIEWS =================
+  function switchCenterView(view) {
+    centerViewMode = view;
+    document.querySelectorAll('.stage-pill').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-view') === view);
+    });
+    resetCanvasZoom();
+    renderActiveCenterView();
+  }
+
+  function setAstTreeMode(mode) {
+    astTreeMode = mode;
+    document.getElementById('btnAstOptDiff').classList.toggle('active', mode === 'opt_diff');
+    document.getElementById('btnAstRaw').classList.toggle('active', mode === 'raw');
+    renderActiveCenterView();
+  }
+
+  function renderActiveCenterView() {
+    const canvasContainer = document.getElementById('canvasContainer');
+    const altView = document.getElementById('centerAltView');
+    const astToolbar = document.getElementById('astToolbar');
+    const titleEl = document.getElementById('centerPaneTitle');
+    const legend = document.getElementById('canvasLegend');
+
+    if (!compileData) return;
+
+    if (centerViewMode === 'ast') {
+      titleEl.textContent = 'Interactive 2D Typed-AST Node Graph';
+      astToolbar.style.display = 'flex';
+      canvasContainer.style.display = 'block';
+      legend.style.display = 'flex';
+      altView.style.display = 'none';
+      render2dAstGraph();
+    } else if (centerViewMode === 'cfg') {
+      titleEl.textContent = 'Control-Flow Graph (LemonIR Basic Blocks)';
+      astToolbar.style.display = 'none';
+      canvasContainer.style.display = 'block';
+      legend.style.display = 'none';
+      altView.style.display = 'none';
+      render2dCfgGraph();
+    } else {
+      astToolbar.style.display = 'none';
+      canvasContainer.style.display = 'none';
+      altView.style.display = 'block';
+      if (centerViewMode === 'tokens') {
+        titleEl.textContent = 'Stage 1 — Lexer Token Stream';
+        renderTokensTable(altView);
+      } else if (centerViewMode === 'backpatch') {
+        titleEl.textContent = 'Stage 4 — Dragon-Book Backpatcher Trace';
+        renderBackpatchTable(altView);
+      } else if (centerViewMode === 'dual') {
+        titleEl.textContent = 'Stage 5 — Dual Backend Comparison (JVM Jasmin vs LemonVM .lbc)';
+        renderDualBackendView(altView);
+      }
+    }
+  }
+
+  // ================= 2D TYPED-AST HIERARCHICAL GRAPH LAYOUT & SVG RENDERER =================
+  function render2dAstGraph() {
+    const svg = document.getElementById('mainCanvasSvg');
+    const rootSource = (astTreeMode === 'raw' ? compileData.rawTypedAst : compileData.typedAst);
+    if (!rootSource) {
+      svg.innerHTML = `<text x="40" y="60" fill="#f43f5e" font-family="monospace">AST unavailable due to syntax error</text>`;
+      return;
+    }
+
+    const filterMethod = document.getElementById('methodFilterSelect').value;
+    let root = cloneAstForLayout(rootSource, filterMethod);
+
+    // Compute tidy hierarchical tree layout
+    const CARD_W = 204;
+    const CARD_H = 68;
+    const H_GAP = 26;
+    const V_GAP = 54;
+
+    let totalNodes = 0;
+    function measureSubtree(node, depth) {
+      totalNodes++;
+      node._depth = depth;
+      const kids = node.children ? [...node.children] : [];
+      // If node was constant-folded and we are in opt_diff mode, attach ghost foldedFrom child!
+      if (astTreeMode === 'opt_diff' && node.folded && node.foldedFrom) {
+        const ghost = cloneGhostTree(node.foldedFrom);
+        kids.push(ghost);
+      }
+      node._layoutKids = kids;
+      if (kids.length === 0) {
+        node._width = CARD_W;
+        return node._width;
+      }
+      let sumW = 0;
+      kids.forEach((k, i) => {
+        if (i > 0) sumW += H_GAP;
+        sumW += measureSubtree(k, depth + 1);
+      });
+      node._width = Math.max(CARD_W, sumW);
+      return node._width;
+    }
+
+    measureSubtree(root, 0);
+    document.getElementById('astStatsBadge').textContent = `${totalNodes} nodes`;
+
+    const nodesFlat = [];
+    const edgesFlat = [];
+
+    function assignCoordinates(node, leftX) {
+      node._x = leftX + (node._width - CARD_W) / 2;
+      node._y = node._depth * (CARD_H + V_GAP);
+      nodesFlat.push(node);
+
+      let cursorX = leftX;
+      const totalKidsWidth = node._layoutKids.reduce((acc, k, idx) => acc + k._width + (idx > 0 ? H_GAP : 0), 0);
+      if (totalKidsWidth < node._width) {
+        cursorX += (node._width - totalKidsWidth) / 2;
+      }
+      node._layoutKids.forEach(child => {
+        assignCoordinates(child, cursorX);
+        edgesFlat.push({
+          from: node,
+          to: child,
+          label: child.edgeLabel || '',
+          isGhost: !!child._isGhost
+        });
+        cursorX += child._width + H_GAP;
+      });
+    }
+
+    assignCoordinates(root, 0);
+
+    // Render SVG with pan/zoom group
+    let gHtml = `<defs>
+      <filter id="glowAmber" x="-20%" y="-20%" width="140%" height="140%">
+        <feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#f59e0b" flood-opacity="0.55"/>
+      </filter>
+      <filter id="glowCyan" x="-20%" y="-20%" width="140%" height="140%">
+        <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#22d3ee" flood-opacity="0.65"/>
+      </filter>
+    </defs>`;
+
+    gHtml += `<g id="canvasTransformGroup" transform="translate(${panX}, ${panY}) scale(${zoomScale})">`;
+
+    // 1. Draw Smooth Cubic Bezier Edges
+    edgesFlat.forEach(edge => {
+      const x1 = edge.from._x + CARD_W / 2;
+      const y1 = edge.from._y + CARD_H;
+      const x2 = edge.to._x + CARD_W / 2;
+      const y2 = edge.to._y;
+      const cy1 = y1 + V_GAP * 0.48;
+      const cy2 = y2 - V_GAP * 0.48;
+      const stroke = edge.isGhost ? '#f59e0b' : '#3b82f6';
+      const dash = edge.isGhost ? 'stroke-dasharray="5,4"' : '';
+      const opacity = edge.isGhost ? '0.75' : '0.65';
+
+      gHtml += `<path d="M ${x1} ${y1} C ${x1} ${cy1}, ${x2} ${cy2}, ${x2} ${y2}" `
+        + `fill="none" stroke="${stroke}" stroke-width="${edge.isGhost ? 2 : 1.8}" ${dash} opacity="${opacity}"/>`;
+
+      if (edge.label) {
+        const mx = (x1 + x2) / 2;
+        const my = (y1 + y2) / 2 - 3;
+        gHtml += `<rect x="${mx - 26}" y="${my - 9}" width="52" height="14" rx="4" fill="#0b1120" stroke="#1e2d4a" stroke-width="1"/>`;
+        gHtml += `<text x="${mx}" y="${my + 1}" text-anchor="middle" fill="${edge.isGhost ? '#fde68a' : '#94a7cc'}" font-family="monospace" font-size="9.5">${escapeHtml(edge.label)}</text>`;
+      }
+    });
+
+    // 2. Draw Rich Multi-Field AST Node Cards
+    const activeVmLine = getCurrentVmSourceLine();
+
+    nodesFlat.forEach(n => {
+      const colors = categoryColors(n.category, n._isGhost);
+      const isSelected = (n.id === selectedAstNodeId);
+      const isVmActive = (!n._isGhost && activeVmLine > 0 && n.startLine === activeVmLine);
+      const borderStroke = isSelected ? '#22d3ee' : (isVmActive ? '#f59e0b' : (n.folded ? '#f59e0b' : colors.border));
+      const filterAttr = isSelected ? 'filter="url(#glowCyan)"' : (n.folded || isVmActive ? 'filter="url(#glowAmber)"' : '');
+      const dashAttr = n._isGhost ? 'stroke-dasharray="5,3"' : '';
+      const opacityAttr = n._isGhost ? 'opacity="0.72"' : '';
+
+      gHtml += `<g class="ast-node-g" transform="translate(${n._x}, ${n._y})" ${opacityAttr} `
+        + `style="cursor:pointer" onclick="onAstNodeClick(event, '${n.id}')">`;
+
+      // Card Body
+      gHtml += `<rect width="${CARD_W}" height="${CARD_H}" rx="8" fill="${colors.bg}" stroke="${borderStroke}" stroke-width="${isSelected || n.folded ? 2.2 : 1.3}" ${dashAttr} ${filterAttr}/>`;
+
+      // Card Header Strip
+      gHtml += `<path d="M 0 8 Q 0 0 8 0 L ${CARD_W - 8} 0 Q ${CARD_W} 0 ${CARD_W} 8 L ${CARD_W} 21 L 0 21 Z" fill="${colors.header}"/>`;
+
+      // Kind Name & Span Badge
+      const kindShort = n._isGhost ? ('👻 ' + n.kind.replace('TypedAst.', '')) : n.kind;
+      gHtml += `<text x="8" y="14" fill="#ffffff" font-family="monospace" font-weight="700" font-size="10">${escapeHtml(trunc(kindShort, 21))}</text>`;
+      if (n.startLine > 0) {
+        const spanTxt = `L${n.startLine}:${n.startColumn}`;
+        gHtml += `<text x="${CARD_W - 7}" y="14" text-anchor="end" fill="#e2e8f0" font-family="monospace" font-size="9" opacity="0.85">${spanTxt}</text>`;
+      }
+
+      // Primary Label + Type Pill
+      gHtml += `<text x="8" y="39" fill="#f8fafc" font-family="monospace" font-weight="700" font-size="11.5">${escapeHtml(trunc(n.label || '', 19))}</text>`;
+      if (n.type) {
+        const tw = Math.min(66, n.type.length * 6.5 + 12);
+        gHtml += `<rect x="${CARD_W - tw - 6}" y="27" width="${tw}" height="15" rx="4" fill="${colors.pillBg}" stroke="${colors.border}" stroke-width="0.8"/>`;
+        gHtml += `<text x="${CARD_W - tw / 2 - 6}" y="38" text-anchor="middle" fill="${colors.pillText}" font-family="monospace" font-weight="700" font-size="9.5">${escapeHtml(n.type)}</text>`;
+      }
+
+      // Bottom Detail or Folded Lightning Badge
+      if (n.folded && n.foldSummary) {
+        gHtml += `<rect x="6" y="48" width="${CARD_W - 12}" height="15" rx="4" fill="rgba(245, 158, 11, 0.22)" stroke="#f59e0b" stroke-width="0.8"/>`;
+        gHtml += `<text x="10" y="59" fill="#fde68a" font-family="monospace" font-weight="700" font-size="9.2">${escapeHtml(trunc(n.foldSummary, 28))}</text>`;
+      } else {
+        gHtml += `<text x="8" y="58" fill="#94a7cc" font-family="monospace" font-size="9.5">${escapeHtml(trunc(n.detail || '', 28))}</text>`;
+      }
+
+      gHtml += `</g>`;
+    });
+
+    gHtml += `</g>`;
+    svg.innerHTML = gHtml;
+    window._currentAstNodesMap = new Map(nodesFlat.map(n => [n.id, n]));
+  }
+
+  function cloneAstForLayout(root, filterMethod) {
+    const copy = JSON.parse(JSON.stringify(root));
+    if (filterMethod && filterMethod !== 'ALL' && copy.children) {
+      copy.children = copy.children.filter(m => {
+        const name = (m.label || '').split('(')[0].split(' ').pop();
+        return name === filterMethod;
+      });
+    }
+    return copy;
+  }
+
+  function cloneGhostTree(node) {
+    const copy = JSON.parse(JSON.stringify(node));
+    function mark(n) {
+      n._isGhost = true;
+      n.id = 'ghost_' + n.id;
+      n.edgeLabel = '⚡ folded from';
+      if (n.children) n.children.forEach(mark);
+    }
+    mark(copy);
+    return copy;
+  }
+
+  function categoryColors(category, isGhost) {
+    if (isGhost) {
+      return {
+        bg: 'rgba(28, 25, 23, 0.78)',
+        header: '#78350f',
+        border: '#f59e0b',
+        pillBg: 'rgba(245, 158, 11, 0.2)',
+        pillText: '#fcd34d'
+      };
+    }
+    switch (category) {
+      case 'DECL':
+        return {
+          bg: '#18132c',
+          header: '#6b21a8',
+          border: '#a855f7',
+          pillBg: 'rgba(168, 85, 247, 0.2)',
+          pillText: '#d8b4fe'
+        };
+      case 'STMT':
+        return {
+          bg: '#101d38',
+          header: '#1d4ed8',
+          border: '#3b82f6',
+          pillBg: 'rgba(59, 130, 246, 0.2)',
+          pillText: '#93c5fd'
+        };
+      case 'LITERAL':
+        return {
+          bg: '#231a12',
+          header: '#b45309',
+          border: '#f59e0b',
+          pillBg: 'rgba(245, 158, 11, 0.2)',
+          pillText: '#fde68a'
+        };
+      default: // EXPR
+        return {
+          bg: '#0d2324',
+          header: '#047857',
+          border: '#10b981',
+          pillBg: 'rgba(16, 185, 129, 0.2)',
+          pillText: '#6ee7b7'
+        };
+    }
+  }
+
+  function onAstNodeClick(ev, nodeId) {
+    ev.stopPropagation();
+    selectedAstNodeId = nodeId;
+    const node = window._currentAstNodesMap && window._currentAstNodesMap.get(nodeId);
+    if (!node) return;
+
+    if (node.startLine > 0) {
+      highlightedSpan = {
+        startLine: node.startLine,
+        endLine: Math.max(node.startLine + 1, node.endLine)
+      };
+      renderEditorBackdrop();
+    }
+
+    const card = document.getElementById('nodeInspectorCard');
+    card.style.display = 'block';
+    card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">`
+      + `<strong style="color:var(--accent-cyan);font-family:var(--font-mono)">${escapeHtml(node.kind)}</strong>`
+      + `<span style="color:var(--text-muted);cursor:pointer" onclick="document.getElementById('nodeInspectorCard').style.display='none'">✕</span>`
+      + `</div>`
+      + `<div style="font-family:var(--font-mono);line-height:17px;color:var(--text-primary)">`
+      + `<div><span style="color:var(--text-secondary)">Label:</span> ${escapeHtml(node.label || '')}</div>`
+      + `<div><span style="color:var(--text-secondary)">Type:</span> <span style="color:#34d399">${escapeHtml(node.type || 'void')}</span></div>`
+      + `<div><span style="color:var(--text-secondary)">SourceSpan:</span> L${node.startLine}:${node.startColumn} .. L${node.endLine}:${node.endColumn}</div>`
+      + (node.detail ? `<div><span style="color:var(--text-secondary)">Attr:</span> ${escapeHtml(node.detail)}</div>` : '')
+      + (node.foldSummary ? `<div style="color:#fde68a;margin-top:4px">${escapeHtml(node.foldSummary)}</div>` : '')
+      + `</div>`;
+
+    render2dAstGraph();
+  }
+
+  // ================= 2D CFG CONTROL FLOW GRAPH RENDERER =================
+  function render2dCfgGraph() {
+    const svg = document.getElementById('mainCanvasSvg');
+    const funcs = (compileData && compileData.irFunctions) || [];
+    const filterMethod = document.getElementById('methodFilterSelect').value;
+    const visibleFuncs = filterMethod === 'ALL'
+      ? funcs : funcs.filter(f => f.name === filterMethod);
+
+    const BLOCK_W = 248;
+    let curX = 20;
+    let gHtml = `<defs>
+      <marker id="arrowTrue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#10b981"/>
+      </marker>
+      <marker id="arrowFalse" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#f43f5e"/>
+      </marker>
+      <marker id="arrowNext" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#38bdf8"/>
+      </marker>
+    </defs>`;
+    gHtml += `<g id="canvasTransformGroup" transform="translate(${panX}, ${panY}) scale(${zoomScale})">`;
+
+    let totalBlocks = 0;
+    visibleFuncs.forEach(fn => {
+      let curY = 40;
+      const blockCoords = {};
+      gHtml += `<text x="${curX}" y="20" fill="#22d3ee" font-family="monospace" font-weight="700" font-size="14">func ${escapeHtml(fn.name)}() : ${fn.returnType}</text>`;
+
+      fn.blocks.forEach((b, idx) => {
+        totalBlocks++;
+        const bh = 28 + b.instructions.length * 16;
+        const bx = curX + (idx % 2 === 1 && fn.blocks.length > 3 ? 65 : 0);
+        blockCoords[b.label] = { x: bx, y: curY, w: BLOCK_W, h: bh };
+        curY += bh + 44;
+      });
+
+      // Draw CFG Edges
+      fn.edges.forEach(e => {
+        const src = blockCoords[e.from];
+        const dst = blockCoords[e.to];
+        if (!src || !dst) return;
+        const color = e.kind === 'true' ? '#10b981' : (e.kind === 'false' ? '#f43f5e' : '#38bdf8');
+        const marker = e.kind === 'true' ? 'url(#arrowTrue)' : (e.kind === 'false' ? 'url(#arrowFalse)' : 'url(#arrowNext)');
+        if (dst.y > src.y) {
+          const x1 = src.x + src.w / 2;
+          const y1 = src.y + src.h;
+          const x2 = dst.x + dst.w / 2;
+          const y2 = dst.y;
+          gHtml += `<path d="M ${x1} ${y1} C ${x1} ${y1 + 22}, ${x2} ${y2 - 22}, ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="1.8" marker-end="${marker}"/>`;
+        } else {
+          // Back-edge (loop) routed along the right side
+          const x1 = src.x + src.w;
+          const y1 = src.y + src.h / 2;
+          const x2 = dst.x + dst.w;
+          const y2 = dst.y + dst.h / 2;
+          const loopX = Math.max(x1, x2) + 52;
+          gHtml += `<path d="M ${x1} ${y1} C ${loopX} ${y1}, ${loopX} ${y2}, ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="1.8" stroke-dasharray="4,3" marker-end="${marker}"/>`;
+        }
+      });
+
+      // Draw Basic Block Cards
+      fn.blocks.forEach(b => {
+        const c = blockCoords[b.label];
+        gHtml += `<g transform="translate(${c.x}, ${c.y})">`;
+        gHtml += `<rect width="${c.w}" height="${c.h}" rx="7" fill="#10192d" stroke="#3b82f6" stroke-width="1.4"/>`;
+        gHtml += `<rect width="${c.w}" height="22" rx="7" fill="#1e3a8a"/>`;
+        gHtml += `<text x="10" y="15" fill="#fff" font-family="monospace" font-weight="700" font-size="11">${escapeHtml(b.label)}:</text>`;
+        b.instructions.forEach((ins, i) => {
+          gHtml += `<text x="12" y="${37 + i * 16}" fill="#cbd5e1" font-family="monospace" font-size="10.5">${escapeHtml(trunc(ins.text, 34))}</text>`;
+        });
+        gHtml += `</g>`;
+      });
+
+      curX += BLOCK_W + 150;
+    });
+
+    gHtml += `</g>`;
+    svg.innerHTML = gHtml;
+    document.getElementById('astStatsBadge').textContent = `${totalBlocks} basic blocks`;
+  }
+
+  // ================= ALTERNATIVE CENTER VIEWS =================
+  function renderTokensTable(container) {
+    const tokens = (compileData && compileData.tokens) || [];
+    document.getElementById('astStatsBadge').textContent = `${tokens.length} tokens`;
+    let html = `<table class="data-table"><thead><tr><th>#</th><th>TokenKind</th><th>Lexeme</th><th>SourceSpan (end-exclusive)</th></tr></thead><tbody>`;
+    tokens.forEach((t, idx) => {
+      html += `<tr onclick="focusSourceLine(${t.startLine})" style="cursor:pointer">`
+        + `<td style="color:var(--text-muted)">${idx}</td>`
+        + `<td><span class="pane-badge">${escapeHtml(t.kind)}</span></td>`
+        + `<td style="color:#fde68a;font-weight:700">${escapeHtml(t.lexeme)}</td>`
+        + `<td style="color:var(--text-secondary)">L${t.startLine}:${t.startColumn} .. L${t.endLine}:${t.endColumn}</td>`
+        + `</tr>`;
+    });
+    html += `</tbody></table>`;
+    container.innerHTML = html;
+  }
+
+  function renderBackpatchTable(container) {
+    const events = (compileData && compileData.backpatchTrace) || [];
+    document.getElementById('astStatsBadge').textContent = `${events.length} patch ops`;
+    let html = `<table class="data-table"><thead><tr><th>Step</th><th>Operation</th><th>Backpatcher Chain Event</th></tr></thead><tbody>`;
+    events.forEach(ev => {
+      const color = ev.kind === 'BACKPATCH' ? '#34d399' : (ev.kind === 'MERGE' ? '#a855f7' : (ev.kind === 'MAKELIST' ? '#38bdf8' : '#f59e0b'));
+      html += `<tr>`
+        + `<td style="color:var(--text-muted)">#${ev.step}</td>`
+        + `<td><span style="color:${color};font-weight:700">${ev.kind}</span></td>`
+        + `<td style="color:var(--text-primary)">${escapeHtml(ev.text)}</td>`
+        + `</tr>`;
+    });
+    html += `</tbody></table>`;
+    container.innerHTML = html;
+  }
+
+  function renderDualBackendView(container) {
+    const jvmMethods = (compileData && compileData.jvmMethods) || [];
+    const limitsInfo = jvmMethods.map(m => `${m.name}: stack=${m.maxStack}, locals=${m.maxLocals}`).join(' | ');
+    document.getElementById('astStatsBadge').textContent = 'JVM == LemonVM';
+    container.innerHTML = `<div class="dual-grid">`
+      + `<div class="code-card">`
+      + `<div class="code-card-head"><span style="color:#f59e0b">☕ JVM Jasmin Bytecode (.il)</span><span style="color:var(--text-secondary);font-size:10px">${escapeHtml(limitsInfo)}</span></div>`
+      + `<div class="code-card-body">${escapeHtml(compileData.jasminText || '')}</div>`
+      + `</div>`
+      + `<div class="code-card">`
+      + `<div class="code-card-head"><span style="color:#22d3ee">⚡ LemonVM Assembly (.lbc)</span><span style="color:var(--text-secondary);font-size:10px">Round-Trip Verified ✓</span></div>`
+      + `<div class="code-card-body">${escapeHtml(compileData.lbcText || '')}</div>`
+      + `</div>`
+      + `</div>`;
+  }
+
+  // ================= RIGHT PANE: LEMONVM TIME-TRAVEL DEBUGGER =================
+  function renderDisassembly() {
+    const box = document.getElementById('vmDisasmList');
+    const instrs = (compileData && compileData.vmInstructions) || [];
+    box.innerHTML = instrs.map(ins =>
+      `<div id="disasm_pc_${ins.pc}" class="disasm-row" onclick="focusSourceLine(${ins.startLine})">`
+      + `<span class="pc-col">${String(ins.pc).padStart(4, '0')}</span>`
+      + `<span class="fn-col">${escapeHtml(ins.function)}</span>`
+      + `<span style="flex:1">${escapeHtml(ins.text)}</span>`
+      + `<span style="color:var(--text-muted);font-size:10px">${ins.startLine > 0 ? 'L' + ins.startLine : ''}</span>`
+      + `</div>`
+    ).join('');
+  }
+
+  function renderVmStep(stepIdx) {
+    if (!compileData || !compileData.vmTrace || !compileData.vmTrace.steps || compileData.vmTrace.steps.length === 0) {
+      return;
+    }
+    const steps = compileData.vmTrace.steps;
+    currentStepIdx = Math.max(0, Math.min(stepIdx, steps.length - 1));
+    const snap = steps[currentStepIdx];
+    const prevSnap = currentStepIdx > 0 ? steps[currentStepIdx - 1] : null;
+
+    document.getElementById('stepSlider').value = currentStepIdx;
+    document.getElementById('stepCounterLabel').textContent = `Step ${currentStepIdx} / ${steps.length - 1}`;
+    document.getElementById('vmStatusBadge').textContent = snap.running ? 'RUNNING' : 'HALTED';
+    document.getElementById('vmStatusBadge').style.color = snap.running ? '#22d3ee' : '#34d399';
+
+    // Registers
+    document.getElementById('regPc').textContent = `${String(snap.pc).padStart(4, '0')} (${snap.nextInstruction.split(' ')[0]})`;
+    document.getElementById('regFp').textContent = String(snap.fp);
+    document.getElementById('regSp').textContent = String(snap.sp);
+    document.getElementById('regRetVal').textContent = snap.retVal ? `${snap.retVal.value}` : '<uninit>';
+
+    // Highlight active PC in disassembly
+    document.querySelectorAll('.disasm-row').forEach(r => r.classList.remove('active-pc'));
+    const activeRow = document.getElementById(`disasm_pc_${snap.pc}`);
+    if (activeRow) {
+      activeRow.classList.add('active-pc');
+      activeRow.scrollIntoView({ block: 'nearest' });
+    }
+
+    // Build lookup of previous slot values for change flash detection
+    const prevSlotVals = new Map();
+    if (prevSnap && prevSnap.stack) {
+      prevSnap.stack.forEach(s => prevSlotVals.set(s.absIndex, s.value));
+    }
+
+    // Group stack slots by Call Frame
+    const frames = snap.frames || [];
+    document.getElementById('frameCountLabel').textContent = `${frames.length} Active Call Frame(s)`;
+    const stackContainer = document.getElementById('stackListContainer');
+
+    let stackHtml = '';
+    const renderedSlots = new Set();
+
+    // Render from top frame (most recent call) down to main()
+    for (let fIdx = frames.length - 1; fIdx >= 0; fIdx--) {
+      const fw = frames[fIdx];
+      const isTop = (fIdx === frames.length - 1);
+      stackHtml += `<div class="frame-group ${isTop ? 'top-frame' : ''}">`;
+      stackHtml += `<div class="frame-group-title">`
+        + `<span>Frame #${fIdx + 1}: ${escapeHtml(fw.funcName)}()</span>`
+        + `<span>FP=${fw.frameIndex} | prevFP=${fw.oldFrameIndex}</span>`
+        + `</div>`;
+
+      const frameSlots = (snap.stack || []).filter(s => s.absIndex >= fw.lowSlot && s.absIndex <= fw.highSlot);
+      frameSlots.reverse().forEach(slot => {
+        renderedSlots.add(slot.absIndex);
+        stackHtml += renderSlotRowHtml(slot, prevSlotVals);
+      });
+      stackHtml += `</div>`;
+    }
+
+    // Any pushed arguments above current FP not yet inside a called frame
+    const extraSlots = (snap.stack || []).filter(s => !renderedSlots.has(s.absIndex));
+    if (extraSlots.length > 0) {
+      stackHtml = `<div class="frame-group top-frame"><div class="frame-group-title"><span>Outgoing Pushed Args</span><span>SP=${snap.sp}</span></div>`
+        + extraSlots.reverse().map(s => renderSlotRowHtml(s, prevSlotVals)).join('')
+        + `</div>` + stackHtml;
+    }
+
+    stackContainer.innerHTML = stackHtml;
+
+    // Render VmHeap Arrays
+    const prevHeapVals = new Map();
+    if (prevSnap && prevSnap.heap) {
+      prevSnap.heap.forEach(h => {
+        h.elements.forEach(el => prevHeapVals.set(`${h.ref}_${el.index}`, el.value));
+      });
+    }
+
+    const heapArrs = snap.heap || [];
+    document.getElementById('heapCountLabel').textContent = `${heapArrs.length} Heap Array(s)`;
+    const heapContainer = document.getElementById('heapListContainer');
+    if (heapArrs.length === 0) {
+      heapContainer.innerHTML = `<div style="color:var(--text-muted);font-size:11px;font-family:var(--font-mono)">No heap arrays allocated at this step (Execute NEW_ARR to allocate)</div>`;
+    } else {
+      heapContainer.innerHTML = heapArrs.map(h => {
+        const cellsHtml = h.elements.map(el => {
+          const prevV = prevHeapVals.get(`${h.ref}_${el.index}`);
+          const changed = (prevV !== undefined && prevV !== el.value);
+          return `<div class="heap-cell ${changed ? 'cell-changed' : ''}">`
+            + `<span class="cell-idx">[${el.index}]</span>`
+            + `<span class="cell-val">${escapeHtml(el.value)}</span>`
+            + `</div>`;
+        }).join('');
+        return `<div id="heap_obj_${h.ref}" class="heap-card">`
+          + `<div class="heap-card-title"><span>Heap #${h.ref} (${escapeHtml(h.elementType)}[])</span><span>length = ${h.length}</span></div>`
+          + `<div class="heap-cells">${cellsHtml}</div>`
+          + `</div>`;
+      }).join('');
+    }
+
+    // Console & Event
+    document.getElementById('consoleStdout').textContent = snap.stdout || '';
+    document.getElementById('lastEventLabel').textContent = snap.event || '';
+
+    // Refresh Editor Active Line & AST Active Highlight & Stack->Heap SVG Pointer Arrows
+    renderEditorBackdrop();
+    if (centerViewMode === 'ast') {
+      render2dAstGraph();
+    }
+    requestAnimationFrame(drawStackToHeapPointers);
+  }
+
+  function renderSlotRowHtml(slot, prevSlotVals) {
+    const changed = prevSlotVals.has(slot.absIndex) && prevSlotVals.get(slot.absIndex) !== slot.value;
+    const isMarker = slot.type === 'STACK_FRAME_MARKER';
+    const isArrRef = slot.type === 'ARRAY_REF' && slot.arrayRef !== null;
+    const relStr = slot.relOffset === 0 ? 'FP(0)' : (slot.relOffset > 0 ? `+${slot.relOffset}` : `${slot.relOffset}`);
+
+    return `<div id="stack_slot_${slot.absIndex}" data-array-ref="${isArrRef ? slot.arrayRef : ''}" `
+      + `class="slot-row ${changed ? 'slot-changed' : ''} ${isMarker ? 'slot-marker' : ''} ${isArrRef ? 'slot-arrayref' : ''}">`
+      + `<span class="slot-abs">[${String(slot.absIndex).padStart(2, '0')}]</span>`
+      + `<span class="slot-rel">${relStr}</span>`
+      + `<span class="slot-label" title="${escapeHtml(slot.label)}">${escapeHtml(slot.label)}</span>`
+      + `<span class="slot-type">${escapeHtml(slot.type.replace('STACK_', ''))}</span>`
+      + `<span class="slot-val">${escapeHtml(slot.value)}</span>`
+      + `</div>`;
+  }
+
+  // Draws live curved cyan SVG pointer arrows from Stack ARRAY_REF slots to Heap Array objects!
+  function drawStackToHeapPointers() {
+    const svg = document.getElementById('pointerOverlaySvg');
+    if (!svg) return;
+    const stageRect = document.getElementById('vmMemoryStage').getBoundingClientRect();
+    const refSlots = document.querySelectorAll('.slot-row.slot-arrayref');
+
+    let pathsHtml = `<defs>
+      <marker id="heapPtrHead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#22d3ee"/>
+      </marker>
+    </defs>`;
+
+    refSlots.forEach(slotEl => {
+      const refId = slotEl.getAttribute('data-array-ref');
+      if (refId === '' || refId === null) return;
+      const heapEl = document.getElementById(`heap_obj_${refId}`);
+      if (!heapEl) return;
+
+      const sRect = slotEl.getBoundingClientRect();
+      const hRect = heapEl.getBoundingClientRect();
+
+      const x1 = sRect.right - stageRect.left - 8;
+      const y1 = sRect.top + sRect.height / 2 - stageRect.top;
+      const x2 = hRect.right - stageRect.left - 12;
+      const y2 = hRect.top + 14 - stageRect.top;
+
+      if (y1 < 20 || y2 < 20 || y1 > stageRect.height || y2 > stageRect.height) return;
+
+      const ctrlX = Math.min(stageRect.width - 6, Math.max(x1, x2) + 22);
+      pathsHtml += `<circle cx="${x1}" cy="${y1}" r="3.5" fill="#22d3ee"/>`;
+      pathsHtml += `<path d="M ${x1} ${y1} C ${ctrlX} ${y1}, ${ctrlX} ${y2}, ${x2} ${y2}" `
+        + `fill="none" stroke="#22d3ee" stroke-width="1.8" stroke-dasharray="4,3" opacity="0.85" marker-end="url(#heapPtrHead)"/>`;
+    });
+
+    svg.innerHTML = pathsHtml;
+  }
+
+  function getCurrentVmSourceLine() {
+    if (!compileData || !compileData.vmTrace || !compileData.vmTrace.steps) return -1;
+    const s = compileData.vmTrace.steps[currentStepIdx];
+    return (s && s.startLine > 0) ? s.startLine : -1;
+  }
+
+  // ================= VM PLAYBACK ACTIONS =================
+  function onScrubberInput(val) {
+    stopAutoPlay();
+    renderVmStep(Number(val));
+  }
+
+  function vmFirstStep() {
+    stopAutoPlay();
+    renderVmStep(0);
+  }
+
+  function vmStepDelta(delta) {
+    stopAutoPlay();
+    renderVmStep(currentStepIdx + delta);
+  }
+
+  function vmStepOver() {
+    stopAutoPlay();
+    if (!compileData || !compileData.vmTrace || !compileData.vmTrace.steps) return;
+    const steps = compileData.vmTrace.steps;
+    const startLine = getCurrentVmSourceLine();
+    const startDepth = (steps[currentStepIdx].frames || []).length;
+    let next = currentStepIdx + 1;
+    while (next < steps.length - 1) {
+      const s = steps[next];
+      const depth = (s.frames || []).length;
+      if (depth <= startDepth && s.startLine > 0 && s.startLine !== startLine) {
+        break;
+      }
+      next++;
+    }
+    renderVmStep(next);
+  }
+
+  function vmRunToBreakpointOrEnd() {
+    stopAutoPlay();
+    if (!compileData || !compileData.vmTrace || !compileData.vmTrace.steps) return;
+    const steps = compileData.vmTrace.steps;
+    for (let i = currentStepIdx + 1; i < steps.length; i++) {
+      if (breakpoints.has(steps[i].startLine) && steps[i].startLine !== getCurrentVmSourceLine()) {
+        renderVmStep(i);
+        return;
+      }
+    }
+    renderVmStep(steps.length - 1);
+  }
+
+  function toggleAutoPlay() {
+    if (autoPlayTimer) {
+      stopAutoPlay();
+      return;
+    }
+    const btn = document.getElementById('btnAutoPlay');
+    btn.classList.add('play-active');
+    btn.textContent = '⏸ Pause';
+    autoPlayTimer = setInterval(() => {
+      if (!compileData || !compileData.vmTrace || !compileData.vmTrace.steps) {
+        stopAutoPlay();
+        return;
+      }
+      const max = compileData.vmTrace.steps.length - 1;
+      if (currentStepIdx >= max) {
+        stopAutoPlay();
+        return;
+      }
+      renderVmStep(currentStepIdx + 1);
+      if (breakpoints.has(getCurrentVmSourceLine())) {
+        stopAutoPlay();
+      }
+    }, 240);
+  }
+
+  function stopAutoPlay() {
+    if (autoPlayTimer) {
+      clearInterval(autoPlayTimer);
+      autoPlayTimer = null;
+    }
+    const btn = document.getElementById('btnAutoPlay');
+    if (btn) {
+      btn.classList.remove('play-active');
+      btn.textContent = '⏯ Play';
+    }
+  }
+
+  // ================= 2D CANVAS PAN & ZOOM INTERACTION =================
+  function setupCanvasPanZoom() {
+    const container = document.getElementById('canvasContainer');
+    container.addEventListener('mousedown', e => {
+      if (e.target.closest('.ast-node-g')) return;
+      isDraggingCanvas = true;
+      dragStartX = e.clientX - panX;
+      dragStartY = e.clientY - panY;
+    });
+    window.addEventListener('mousemove', e => {
+      if (!isDraggingCanvas) return;
+      panX = e.clientX - dragStartX;
+      panY = e.clientY - dragStartY;
+      applyCanvasTransform();
+    });
+    window.addEventListener('mouseup', () => {
+      isDraggingCanvas = false;
+    });
+    container.addEventListener('wheel', e => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      zoomCanvas(factor);
+    }, { passive: false });
+  }
+
+  function zoomCanvas(factor) {
+    zoomScale = Math.max(0.25, Math.min(2.4, zoomScale * factor));
+    applyCanvasTransform();
+  }
+
+  function resetCanvasZoom() {
+    panX = 36;
+    panY = 32;
+    zoomScale = 0.86;
+    applyCanvasTransform();
+  }
+
+  function applyCanvasTransform() {
+    const g = document.getElementById('canvasTransformGroup');
+    if (g) {
+      g.setAttribute('transform', `translate(${panX}, ${panY}) scale(${zoomScale})`);
+    }
+  }
+
+  // ================= STRING UTILITIES =================
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function trunc(str, maxLen) {
+    if (!str) return '';
+    return str.length > maxLen ? str.substring(0, maxLen - 1) + '…' : str;
+  }
+</script>
+</body>
+</html>

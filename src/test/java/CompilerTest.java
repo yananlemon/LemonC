@@ -2,13 +2,15 @@ import org.junit.Before;
 import org.junit.Test;
 import site.ilemon.ast.Ast;
 import site.ilemon.codegen.ByteCodeGenerator;
-import site.ilemon.codegen.TranslatorVisitor;
 import site.ilemon.codegen.ast.Label;
-import site.ilemon.exception.CompilerException;
+import site.ilemon.ir.AstToIrTranslator;
+import site.ilemon.ir.IrProgram;
+import site.ilemon.ir.IrToJvmTranslator;
 import site.ilemon.lexer.Lexer;
 import site.ilemon.optimizer.AstOptimizer;
 import site.ilemon.parser.Parser;
 import site.ilemon.semantic.SemanticVisitor;
+import site.ilemon.typedast.TypedAst;
 
 import java.io.File;
 import java.io.IOException;
@@ -24,7 +26,7 @@ import static org.junit.Assert.*;
 /**
  * 编译器端到端集成测试。
  * 每个 .lemon 示例文件对应独立的 @Test 方法，
- * 验证完整编译管线：Lexer → Parser → SemanticVisitor → TranslatorVisitor → ByteCodeGenerator → Jasmin。
+ * 验证完整编译管线：Lexer → Parser → SemanticVisitor → LemonIR → ByteCodeGenerator → Jasmin。
  */
 public class CompilerTest {
 
@@ -197,11 +199,14 @@ public class CompilerTest {
                         + "arr[4] = 5\n");
     }
     @Test public void testArrayTest02() throws IOException {
+        // double 数组元素与 double 变量必须得到同一个值：曾经 darr[0] = 10.01 走
+        // "先舍入成 float 再 F2D" 得到 10.010000228881836，而 double d = 10.01
+        // 走赋值路径得到 10.01。同一个字面量因语法位置不同而取值不同。
         compileAndVerify("ArrayTest02",
                 "Float array: 0\n"
                         + "1.1 2.2 3.3 \n"
                         + "Double array: 0\n"
-                        + "10.010000228881836 20.020000457763672 30.030000686645508 \n");
+                        + "10.01 20.02 30.03 \n");
     }
 
     @Test public void testArrayLengthTest() throws IOException {
@@ -320,7 +325,7 @@ public class CompilerTest {
 
         // 2. 语法分析
         Parser parser = new Parser(lexer);
-        Ast.Program.T program = parser.parse();
+        Ast.Program.Base program = parser.parse();
         assertNotNull("AST 不应为 null", program);
 
         // 3. 语义分析
@@ -329,15 +334,19 @@ public class CompilerTest {
         assertTrue("语义分析应通过: " + name, semantic.passOrNot());
 
         // 4. IR 翻译
-        program = new AstOptimizer().optimize(program);
-        TranslatorVisitor translator = new TranslatorVisitor();
-        translator.visit(program);
-        assertNotNull("IR 程序不应为 null", translator.prog);
-        assertNotNull("IR 主类不应为 null", translator.prog.mainClass);
+        TypedAst.Program typedProgram = new AstOptimizer().optimize(semantic.getTypedProgram());
+        AstToIrTranslator astToIr = new AstToIrTranslator();
+        IrProgram irProgram = astToIr.translate(typedProgram);
+        assertNotNull("LemonIR 程序不应为 null", irProgram);
+        assertNotNull("LemonIR 主类不应为 null", irProgram.getClassName());
+        site.ilemon.codegen.ast.Ast.Program.ProgramSingle jvmProgram =
+                new IrToJvmTranslator(irProgram).translate();
+        assertNotNull("JVM IR 程序不应为 null", jvmProgram);
+        assertNotNull("JVM IR 主类不应为 null", jvmProgram.mainClass);
 
         // 5. 字节码生成
         ByteCodeGenerator generator = new ByteCodeGenerator();
-        generator.visit(translator.prog);
+        generator.visit(jvmProgram);
 
         // 6. 验证 .il 文件已生成
         File ilFile = generator.getOutputFile();
@@ -347,12 +356,12 @@ public class CompilerTest {
 
         // 7. Jasmin 汇编 → .class
         assembleWithJasmin(generator.getOutputDir(), ilFileName);
-        File classFile = generator.getClassFile(translator.prog.mainClass.id);
+        File classFile = generator.getClassFile(jvmProgram.mainClass.id);
         assertTrue(".class 文件应存在: " + name, classFile.exists());
         assertTrue(".class 文件不应为空: " + name, classFile.length() > 0);
 
         if (expectedOutput != null) {
-            assertJvmOutput(translator.prog.mainClass.id, generator.getOutputDir(), expectedOutput);
+            assertJvmOutput(jvmProgram.mainClass.id, generator.getOutputDir(), expectedOutput);
         }
     }
 

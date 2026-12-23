@@ -1,6 +1,6 @@
 # LemonC 功能手册
 
-本文档按功能维度列出 LemonC 当前支持的语言能力和编译器能力。所有“运行输出”均来自 `examples/example-output-manifest.tsv` 中的端到端 JVM 输出基线，也就是 `.lemon` 源程序经 LemonC 编译为 `.class` 后，在 JVM 上实际执行得到的结果。
+本文档按功能维度列出 LemonC 当前支持的语言能力和编译器能力。所有“运行输出”均来自 `examples/example-output-manifest.tsv` 中的端到端输出基线，也就是 `.lemon` 源程序经 LemonC 编译后，在 JVM 后端与 LemonVM 后端执行得到的一致结果。
 
 ## 1. 编译链路
 
@@ -10,25 +10,33 @@ LemonC 的主链路是：
 Lemon source (.lemon)
   -> Lexer tokens
   -> Parser AST
-  -> Semantic analysis
-  -> AST optimization
-  -> JVM IR
-  -> Jasmin assembly
-  -> JVM .class
-  -> JVM execution output
+  -> Semantic analysis -> immutable Typed-AST
+  -> Typed-AST optimization
+  -> LemonIR
+  -> IrVerifier
+  -> JVM backend: JVM instruction IR -> Jasmin assembly -> JVM .class -> JVM execution output
+  -> VM backend: LemonVM bytecode -> LemonVM execution output
 ```
 
 命令行入口：
 
 ```bash
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar examples/HelloWorld.lemon
-java HelloWorld
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/HelloWorld.lemon
+java -cp target/lemonc HelloWorld
+```
+
+运行 LemonVM 后端：
+
+```bash
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/HelloWorld.lemon --run-vm
 ```
 
 可选教学输出：
 
 ```bash
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar examples/ModTest.lemon --dump-tokens --dump-ast --dump-ir
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/ModTest.lemon --dump-tokens --dump-ast --dump-ir
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/ModTest.lemon --target vm --dump-vm-bytecode
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/ModTest.lemon --pipeline
 ```
 
 ## 2. 类与 main 方法
@@ -128,15 +136,14 @@ arr=2
 
 ## 4. 变量声明与赋值
 
-局部变量在方法体前部声明，之后在语句区赋值和使用。
+局部变量可以出现在方法体或嵌套块的任意 block-item 位置，并支持标量声明初始化。变量从声明语句之后可见；离开块后，该块中的变量不可见。当前实现不允许在同一方法的嵌套块中用相同名称遮蔽已有变量。
 
 ```c
 int a;
-float f;
+float f = 1.5;
 double d;
 bool ok;
 a = 10;
-f = 1.5;
 d = 2.25;
 ok = true;
 ```
@@ -154,7 +161,12 @@ ok = true;
 | `*` | 乘法 |
 | `/` | 除法 |
 | `%` | 整数取模 |
-| 一元 `-` | 负号 |
+| 一元 `-` | 负号（降级为 LemonIR 的 `NEG`，保留 IEEE-754 负零符号） |
+| `+=` `-=` `*=` `/=` `%=` | 复合赋值，解析阶段脱糖为 `a = a op b` |
+| `i++` `i--` | 后缀自增自减，仅作为语句；脱糖为 `a = a ± 1` |
+
+复合赋值与自增作用于数组元素时下标会被求值两次，因此下标被限制为变量或整数字面量；
+详见 [document/LemonC文法规则.md](../document/LemonC文法规则.md)。
 
 示例：[examples/ModTest.lemon](../examples/ModTest.lemon)
 
@@ -264,7 +276,7 @@ false
 ||
 ```
 
-布尔表达式采用经典 backpatching 方式生成控制流，`&&` 与 `||` 保持短路语义。
+当前主链路在 `AstToIrTranslator` 中统一通过真假链、后继链和循环出口链生成控制流，所有跳转均经 `Backpatcher` 建链与回填。`TranslatorVisitor` 已改为共享管线的兼容入口。`--dump-backpatch --dump-cfg --no-optimize` 可展示未优化 Typed-AST 的回填过程和最终控制流图，详见 [拉链回填设计](BACKPATCHING_CONTROL_FLOW.md)。
 
 示例：[examples/BoolTest02.lemon](../examples/BoolTest02.lemon)
 
@@ -399,6 +411,7 @@ outer continue skip 2
 | 表达式中的方法调用 | `printf("%d", add(a, b));` |
 | 丢弃返回值 | `discardInt();` |
 | 递归调用 | `fib(n - 1) + fib(n - 2)` |
+| `void` 空返回 | `return;` |
 
 示例：[examples/VoidMethod.lemon](../examples/VoidMethod.lemon)
 
@@ -450,6 +463,7 @@ printf("%d\n", values.length);
 int[]
 float[]
 double[]
+bool[]
 ```
 
 示例：[examples/ArrayLengthTest.lemon](../examples/ArrayLengthTest.lemon)
@@ -477,7 +491,7 @@ values=5,weights=3,total=8
 支持字符串字面量输出和格式化输出：
 
 ```text
-%d  int/bool 输出
+%d  int 输出
 %f  float/double 输出
 \n  换行
 \t  制表符
@@ -511,11 +525,16 @@ i=7, f=1.5, d=2.25
 // this is a comment
 ```
 
-多行注释不是当前 Lemon 语言定义的一部分。
+支持多行注释：
 
-## 17. AST 优化
+```c
+/* this is a
+   block comment */
+```
 
-LemonC 在语义分析之后、IR 生成之前执行 AST 优化。
+## 17. Typed-AST 优化
+
+LemonC 在语义分析之后、IR 生成之前执行 Typed-AST 优化。优化器只接受 `TypedAst.Program`，不会修改 parser AST。
 
 当前优化包括：
 
@@ -557,24 +576,28 @@ class OptimizationTest {
 a=20,b=20
 ```
 
-## 18. 端到端 JVM 示例覆盖
+## 18. 端到端双后端示例覆盖
 
-`examples/` 根目录下的所有 `.lemon` 示例均由 `AllExamplesJvmTest` 覆盖：
+`examples/` 根目录下的所有 `.lemon` 示例均由 `AllExamplesJvmTest` 与 `AllExamplesVmTest` 覆盖，并通过 `BackendEquivalenceTest` 比对 JVM 与 LemonVM 输出：
 
 ```text
 source .lemon
-  -> LemonC compile
-  -> Jasmin assemble
+  -> LemonC compile through LemonIR
   -> JVM run
+  -> LemonVM run
   -> stdout compare with examples/example-output-manifest.tsv
 ```
 
 当前覆盖规模：
 
 ```text
-82 root examples
-168 automated tests
+85 root examples
+349 automated tests
 ```
+
+Token、Source AST、Typed-AST、优化结果和 LemonIR 指令共享不可变、end-exclusive 的
+`SourceSpan(startLine, startColumn, endLine, endColumn)`。跨行表达式的范围会保留到
+LemonIR，verifier 指令诊断会在位置已知时输出该范围。
 
 综合示例：[examples/ReliabilityCanary.lemon](../examples/ReliabilityCanary.lemon)
 
@@ -601,10 +624,11 @@ end
 
 | 边界 | 说明 |
 |---|---|
-| 标识符不含 `_` | 当前词法定义只支持字母数字类标识符 |
-| 不支持多行注释 | 当前只定义 `//` 单行注释 |
-| 局部变量声明位于方法体前部 | 不支持任意语句位置声明变量 |
-| 无块级作用域 | `{ ... }` 不引入独立变量作用域 |
+| 标识符 `_` | 当前支持下划线标识符 |
+| 多行注释 | 当前支持 `/* ... */`，未闭合注释会报词法错误 |
+| 局部变量声明与初始化 | 可在任意 block-item 位置声明；标量支持可选初始化，数组不支持初始化表达式 |
+| 块级可见域 | `{ ... }` 引入可见域；块外不能访问块内变量，但同一方法内禁止同名遮蔽 |
+| `return;` | 仅允许用于 `void` 方法；非 `void` 方法必须返回表达式 |
 | 无字符串变量类型 | 字符串主要用于 `printf` 字面量 |
 | 单类模型 | 当前目标是教学用小型语言，不实现完整 Java 对象系统 |
 
@@ -618,5 +642,46 @@ end
 4. `NestedLoops.lemon`：循环、`break`、`continue`。
 5. `LanguageFeatureTest.lemon`：`for`、一元负号、数值提升、方法调用、数组。
 6. `NaNCompareTest.lemon`：浮点比较语义。
-7. `OptimizationTest.lemon`：AST 优化。
+7. `OptimizationTest.lemon`：Typed-AST 优化。
 8. `ReliabilityCanary.lemon`：综合端到端回归。
+
+
+### 字符串与混合输入
+
+`String` 可以作为局部变量、形参及返回值。使用 `+` 拼接两个字符串，使用 `==` 或 `!=` 比较内容。字符串变量的 `.length` 和只读下标按 UTF-16 代码单元计算。格式串用 `%s` 输出字符串，`%c` 输出字符。
+
+[Greeting.lemon](../studio-native/Greeting.lemon) 使用 `readLine()` 读取带空格的姓名，`readDouble()` 读取有限小数，`readChar()` 读取一个非空白字符。输入两行 `Andy Lee` 和 `98.5 A`，两个后端均输出 `Hello Andy Lee 8 A 98.5 A`。空行和混合读取规则见[文法说明](../document/LemonC文法规则.md)。
+
+### 标准输入 readInt()
+
+内置函数 `readInt()` 每次消费一个有符号十进制 32 位整数。ASCII 空格、制表符、回车、换行和换页均可作为分隔符。可带前导零和正负号。空输入、无效整数和溢出会在调用处产生运行时错误。用户声明的同名函数优先。读取按求值顺序执行，短路跳过的分支不消费输入。
+
+命令行使用标准输入。原生 Studio 在底部「程序输入」页填写文本，按 F5 后固定该次输入；「折叠对照」复用该次输入。回放显示各次读取，源码示例见 `studio-native/InputSort.lemon`。分发使用输入的 JVM 程序时，保留输出目录中的 `site/ilemon/runtime/LemonInput.class`。
+
+### 字符和运行时长度的一维数组
+
+`char` 保存一个 UTF-16 码元，支持字符字面量、局部变量、形参、返回值和数组元素。`printf("%c", c)` 输出字符。字符可展宽到数值类型，向字符变量赋整数需要通过类型检查，当前语言不支持整数到字符的隐式窄化。
+
+```lemon
+class Letters {
+    void main() {
+        int n = readInt();
+        if (n <= 0) { return; }
+        char letters[n];
+        letters[0] = '中';
+        printf("%c %d", letters[0], letters.length);
+    }
+}
+```
+
+长度表达式在每次执行声明时求值一次。运行时长度为零得到空数组，负数触发运行时错误。已有固定大小数组和数组形参可继续使用。
+
+### 二维数组与实时调试
+
+[Matrix.lemon](../studio-native/Matrix.lemon) 声明两行三列矩阵，将其传给 `sum(int a[][])`。元素跨行读写后，程序输出 `2 x 3 = 18`。支持 int、float、double、char、bool 五种元素类型。尺寸和下标规则详见[文法](../document/LemonC文法规则.md)。
+
+桌面端支持 F6 入口暂停，F9 切换断点，F5 运行到断点。详见[调试操作与历史窗口](../studio-native/README.md)。
+
+### 结构体与共享传参
+
+[Students.lemon](../studio-native/Students.lemon) 声明 Student，包含 String、int 和 double 字段。award(students[0]) 给第一位学生加 2.5 分，total(students) 遍历同一数组。两个执行后端都输出 `Lemon 18 172.5`。在 JVM 上单独分发生成的 class 时，请保留生成目录下的 site/ilemon/runtime 辅助类。

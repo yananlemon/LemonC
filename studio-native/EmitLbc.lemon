@@ -1,0 +1,288 @@
+class EmitLbc {
+    // Consume the canonical line format from GenerateIR, one function at a time.
+    struct Cursor {
+        int pos;
+        int end;
+        int params;
+        int registers;
+        int serial;
+        int line;
+        String error;
+    }
+    struct Slot {
+        String key;
+        String literal;
+        int number;
+    }
+
+    String decimal(int n) {
+        String result = "";
+        while (true) {
+            int digit = n % 10;
+            result = std.str.substring("0123456789", digit, digit + 1) + result;
+            n = n / 10;
+            if (n == 0) break;
+        }
+        return result;
+    }
+
+    String token(Cursor c, String s) {
+        int start = c.pos;
+        while (c.pos < c.end && s[c.pos] != ' ') c.pos++;
+        String part = std.str.substring(s, start, c.pos);
+        if (c.pos < c.end) c.pos++;
+        return part;
+    }
+
+    String row(Cursor c, String s) {
+        c.pos = c.end + 1;
+        c.end = c.pos;
+        while (c.end < s.length && s[c.end] != '\n') c.end++;
+        c.line++;
+        return token(c, s);
+    }
+
+    int slot(Slot table[], String key) {
+        int h = 0;
+        int i;
+        for (i = 0; i < key.length; i++) h = (h * 31 + key[i]) % table.length;
+        while (table[h].key != "" && table[h].key != key) h = (h + 1) % table.length;
+        return h;
+    }
+
+    String literal(Cursor c, String type, String raw) {
+        if (type == "STRING") {
+            String result = "\"";
+            int i;
+            for (i = 0; i < raw.length; i++) {
+                if (raw[i] == '"') result = result + "\\\"";
+                else result = result + std.str.substring(raw, i, i + 1);
+            }
+            return result + "\"";
+        }
+        if (type == "BOOL") return raw;
+        if (type == "INT") {
+            if (raw.length < 2 || raw[0] != '0') return "#" + raw;
+            int base = 8;
+            int start = 1;
+            if (raw[1] == 'x' || raw[1] == 'X') {
+                start = 2;
+                base = 16;
+            }
+            int value = 0;
+            int j;
+            for (j = start; j < raw.length; j++) {
+                char ch = raw[j];
+                int d = ch - '0';
+                if (ch >= 'a') d = ch - 'a' + 10;
+                else if (ch >= 'A') d = ch - 'A' + 10;
+                if (d < 0 || d >= base || value > (2147483647 - d) / base) {
+                    c.error = "invalid integer";
+                    return "";
+                }
+                value = value * base + d;
+            }
+            return "#" + decimal(value);
+        }
+        char last = raw[raw.length - 1];
+        if (last == 'd' || last == 'D' || last == 'f' || last == 'F') return "#" + raw;
+        if (type == "FLOAT") return "#" + raw + "f";
+        return "#" + raw + "d";
+    }
+
+    String operand(Cursor c, Slot table[], String key) {
+        int i = slot(table, key);
+        if (table[i].key == "") {
+            c.error = "undefined operand " + key;
+            return "";
+        }
+        if (table[i].literal != "") return table[i].literal;
+        // The return address separates parameters from local slots.
+        int n = table[i].number;
+        int distance = c.registers - n;
+        if (n < c.params) distance++;
+        return "-" + decimal(distance);
+    }
+
+    String mnemonic(String op) {
+        if (op == "MOV") return "Mov";
+        if (op == "ADD") return "Add";
+        if (op == "SUB") return "Sub";
+        if (op == "MUL") return "Mul";
+        if (op == "DIV") return "Div";
+        if (op == "MOD") return "Mod";
+        if (op == "NEG") return "Neg";
+        if (op == "NOT") return "Not";
+        if (op == "EQ") return "Je";
+        if (op == "NE") return "Jne";
+        if (op == "LT") return "Jl";
+        if (op == "GT") return "Jg";
+        if (op == "LE") return "Jle";
+        if (op == "GE") return "Jge";
+        if (op == "I2F") return "I2f";
+        if (op == "I2D") return "I2d";
+        if (op == "F2D") return "F2d";
+        if (op == "ARR_GET") return "ArrGet";
+        if (op == "ARR_LEN") return "ArrLen";
+        if (op == "ARR_INDEX") return "ArrayIndex";
+        if (op == "MATRIX_SIZE") return "MatrixSize";
+        if (op == "MATRIX_INDEX") return "MatrixIndex";
+        if (op == "STR_CAT") return "StrCat";
+        if (op == "STR_EQ") return "StrEq";
+        if (op == "STR_LEN") return "StrLen";
+        if (op == "STR_AT") return "StrAt";
+        if (op == "STR_SLICE") return "StrSlice";
+        if (op == "IS_DIGIT") return "IsDigit";
+        if (op == "IS_LETTER") return "IsLetter";
+        if (op == "READ_TEXT") return "ReadText";
+        if (op == "READ_LINE") return "ReadLine";
+        if (op == "READ_CHAR") return "ReadChar";
+        if (op == "READ_INT") return "ReadInt";
+        if (op == "READ_DOUBLE") return "ReadDouble";
+        return "";
+    }
+
+    void instruction(Cursor c, Slot table[], String s, String op) {
+        if (op == "CONST" || op == "PARAM") return;
+        if (op == "LABEL") {
+            printf("L%s:\n", token(c, s));
+            return;
+        }
+        if (op == "JMP") {
+            printf("    Jmp L%s\n", token(c, s));
+            return;
+        }
+        if (op == "RET") {
+            if (c.pos < c.end) printf("    Mov _RetVal, %s\n", operand(c, table, token(c, s)));
+            printf("    Ret\n");
+            return;
+        }
+        if (op == "PRINT_NL") {
+            printf("    PrintNL\n");
+            return;
+        }
+        String dest = token(c, s);
+        if (dest != "-") dest = operand(c, table, dest);
+        if (op == "PRINT" || op == "PRINT_CHAR") {
+            if (op == "PRINT") printf("    Print %s\n", dest);
+            else printf("    PrintChar %s\n", dest);
+            return;
+        }
+        if (op == "BR_TRUE" || op == "BR_FALSE") {
+            String branch = "Jne";
+            if (op == "BR_FALSE") branch = "Je";
+            printf("    %s %s, #0, L%s\n", branch, dest, token(c, s));
+            return;
+        }
+        if (op == "ARR_SET") {
+            String index = operand(c, table, token(c, s));
+            String value = operand(c, table, token(c, s));
+            printf("    ArrSet %s, %s, %s\n", dest, index, value);
+            return;
+        }
+        String type = token(c, s);
+        if (op == "CALL") {
+            String target = token(c, s);
+            while (c.pos < c.end) printf("    Push %s\n", operand(c, table, token(c, s)));
+            printf("    Call _%s\n", target);
+            if (dest != "-") printf("    Mov %s, _RetVal\n", dest);
+            return;
+        }
+        if (op == "NEW_ARR") {
+            printf("    NewArr %s, %s, \"%s\"\n", dest, operand(c, table, token(c, s)), type);
+            return;
+        }
+        String code = mnemonic(op);
+        if (code == "") {
+            c.error = "unknown opcode " + op;
+            return;
+        }
+        if (op == "NEG" || op == "NOT" || op == "ADD" || op == "SUB" || op == "MUL" || op == "DIV" || op == "MOD") {
+            printf("    Mov %s, %s\n", dest, operand(c, table, token(c, s)));
+        }
+        if (code[0] == 'J') {
+            String x = operand(c, table, token(c, s));
+            String y = operand(c, table, token(c, s));
+            c.serial++;
+            printf("    Mov %s, #1\n    %s %s, %s, C%d\n    Mov %s, #0\nC%d:\n", dest, code, x, y, c.serial, dest, c.serial);
+            return;
+        }
+        printf("    %s %s", code, dest);
+        while (c.pos < c.end) printf(", %s", operand(c, table, token(c, s)));
+        printLine();
+    }
+
+    void function(Cursor c, String s, int lines) {
+        String name = token(c, s);
+        String result = token(c, s);
+        int start = c.end;
+        int line = c.line;
+        // At most one definition per line. Use a fresh map per stack frame layout.
+        Slot table[lines * 2 + 1];
+        c.params = 0;
+        c.registers = 0;
+        while (c.end < s.length && c.error == "") {
+            String op = row(c, s);
+            if (op == "END") break;
+            if (op == "LABEL" || op == "JMP" || op == "BR_TRUE" || op == "BR_FALSE" ||
+                op == "RET" || op == "PRINT" || op == "PRINT_CHAR" || op == "PRINT_NL" || op == "ARR_SET") continue;
+            String key = token(c, s);
+            if (key == "-") continue;
+            int i = slot(table, key);
+            if (table[i].key != "") continue;
+            table[i].key = key;
+            if (op == "CONST") {
+                String type = token(c, s);
+                table[i].literal = literal(c, type, std.str.substring(s, c.pos, c.end));
+            } else {
+                if (op == "PARAM") c.params++;
+                table[i].number = c.registers;
+                c.registers++;
+            }
+        }
+        if (c.error != "") return;
+        printf(".func %s %d %d %s\n", name, c.params, c.registers - c.params, result);
+        c.end = start;
+        c.line = line;
+        while (c.end < s.length && c.error == "") {
+            String op = row(c, s);
+            if (op == "END") {
+                printf(".end\n");
+                return;
+            }
+            instruction(c, table, s, op);
+        }
+        if (c.error == "") c.error = "missing END";
+    }
+
+    void main() {
+        String s = std.file.readText("input.ir");
+        Cursor c;
+        c.end = -1;
+        if (row(c, s) != "CLASS") {
+            printf("ERROR expected CLASS\n");
+            return;
+        }
+        printf(".version 1\n.class %s\n", token(c, s));
+        while (c.end < s.length && c.error == "") {
+            String op = row(c, s);
+            if (op == "DONE") return;
+            if (op != "FUNC") {
+                c.error = "expected FUNC";
+                break;
+            }
+            int pos = c.end;
+            int lines = 1;
+            while (pos < s.length) {
+                if (s[pos] == '\n') {
+                    lines++;
+                    if (pos + 4 <= s.length && std.str.substring(s, pos + 1, pos + 4) == "END") break;
+                }
+                pos++;
+            }
+            function(c, s, lines);
+        }
+        if (c.error == "") c.error = "missing DONE";
+        printf("ERROR line %d %s\n", c.line, c.error);
+    }
+}

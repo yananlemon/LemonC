@@ -1,480 +1,461 @@
 package site.ilemon.optimizer;
 
-import site.ilemon.ast.Ast;
-import site.ilemon.ast.Ast.Type.TypeKind;
+import site.ilemon.source.SourceSpan;
+import site.ilemon.typedast.TypedAst;
 
 import java.util.ArrayList;
+import java.util.List;
 
-public class AstOptimizer {
-
-    public Ast.Program.T optimize(Ast.Program.T program) {
-        if (!(program instanceof Ast.Program.ProgramSingle)) {
-            return program;
-        }
-        Ast.Program.ProgramSingle single = (Ast.Program.ProgramSingle) program;
-        return new Ast.Program.ProgramSingle(optimizeMainClass(single.getMainClass()));
-    }
-
-    private Ast.MainClass.T optimizeMainClass(Ast.MainClass.T mainClass) {
-        Ast.MainClass.MainClassSingle single = (Ast.MainClass.MainClassSingle) mainClass;
-        ArrayList<Ast.Method.T> methods = new ArrayList<Ast.Method.T>();
-        for (Ast.Method.T method : single.getMethods()) {
+/** Local, side-effect-aware optimizations over semantically valid Typed-AST. */
+public final class AstOptimizer {
+    public TypedAst.Program optimize(TypedAst.Program program) {
+        ArrayList<TypedAst.Method> methods = new ArrayList<TypedAst.Method>();
+        for (TypedAst.Method method : program.getMethods()) {
             methods.add(optimizeMethod(method));
         }
-        return new Ast.MainClass.MainClassSingle(single.getClassId(), single.getFields(), methods);
+        return new TypedAst.Program(program.getClassName(), methods, program.getSourceSpan());
     }
 
-    private Ast.Method.T optimizeMethod(Ast.Method.T method) {
-        Ast.Method.MethodSingle single = (Ast.Method.MethodSingle) method;
-        ArrayList<Ast.Stmt.T> statements = optimizeStatements(single.getStms());
-        Ast.Stmt.T retExp = single.getRetExp() == null ? null : optimizeStmt(single.getRetExp());
-        return new Ast.Method.MethodSingle(single.getRetType(), single.getId(),
-                single.getFormals(), single.getLocals(), statements, retExp, single.getLineNum());
+    private TypedAst.Method optimizeMethod(TypedAst.Method method) {
+        return new TypedAst.Method(method.getSymbol(), method.getFormals(), method.getLocals(),
+                optimizeStatements(method.getStatements()), method.getSourceSpan());
     }
 
-    private ArrayList<Ast.Stmt.T> optimizeStatements(ArrayList<Ast.Stmt.T> statements) {
-        ArrayList<Ast.Stmt.T> result = new ArrayList<Ast.Stmt.T>();
-        if (statements == null) {
-            return result;
-        }
-        for (Ast.Stmt.T statement : statements) {
-            Ast.Stmt.T optimized = optimizeStmt(statement);
-            if (optimized == null) {
+    private List<TypedAst.Stmt> optimizeStatements(List<TypedAst.Stmt> statements) {
+        ArrayList<TypedAst.Stmt> result = new ArrayList<TypedAst.Stmt>();
+        for (TypedAst.Stmt statement : statements) {
+            TypedAst.Stmt optimized = optimizeStatement(statement);
+            if (optimized instanceof TypedAst.Block
+                    && ((TypedAst.Block) optimized).getStatements().isEmpty()) {
                 continue;
-            }
-            if (optimized instanceof Ast.Stmt.Block) {
-                Ast.Stmt.Block block = (Ast.Stmt.Block) optimized;
-                if (block.getStmts().isEmpty()) {
-                    continue;
-                }
             }
             result.add(optimized);
         }
         return result;
     }
 
-    private Ast.Stmt.T optimizeStmt(Ast.Stmt.T stmt) {
-        if (stmt == null) {
-            return null;
+    private TypedAst.Stmt optimizeStatement(TypedAst.Stmt statement) {
+        if (statement instanceof TypedAst.Assign) {
+            TypedAst.Assign node = (TypedAst.Assign) statement;
+            return new TypedAst.Assign(node.getTarget(), optimizeExpression(node.getExpression()),
+                    node.getSourceSpan());
         }
-        if (stmt instanceof Ast.Stmt.Assign) {
-            Ast.Stmt.Assign assign = (Ast.Stmt.Assign) stmt;
-            return new Ast.Stmt.Assign(assign.getId(), optimizeExpr(assign.getExpr()), assign.getLineNum());
+        if (statement instanceof TypedAst.VarDecl) {
+            TypedAst.VarDecl node = (TypedAst.VarDecl) statement;
+            return new TypedAst.VarDecl(node.getDeclaration(),
+                    optimizeExpression(node.getInitializer()), optimizeExpression(node.length), node.getSourceSpan());
         }
-        if (stmt instanceof Ast.Stmt.ArrayAssign) {
-            Ast.Stmt.ArrayAssign arrayAssign = (Ast.Stmt.ArrayAssign) stmt;
-            Ast.Stmt.ArrayAssign optimized = new Ast.Stmt.ArrayAssign(arrayAssign.getArrayName(),
-                    optimizeExpr(arrayAssign.getIndex()), optimizeExpr(arrayAssign.getExpr()),
-                    arrayAssign.getLineNum());
-            optimized.setElementType(arrayAssign.getElementType());
-            return optimized;
+        if (statement instanceof TypedAst.ArrayAssign) {
+            TypedAst.ArrayAssign node = (TypedAst.ArrayAssign) statement;
+            return new TypedAst.ArrayAssign(node.getArray(), optimizeExpression(node.getIndex()),
+                    optimizeExpression(node.getExpression()), node.getSourceSpan());
         }
-        if (stmt instanceof Ast.Stmt.Block) {
-            Ast.Stmt.Block block = (Ast.Stmt.Block) stmt;
-            return new Ast.Stmt.Block(optimizeStatements(block.getStmts()), block.getLineNum());
+        if (statement instanceof TypedAst.Block) {
+            TypedAst.Block node = (TypedAst.Block) statement;
+            return new TypedAst.Block(
+                    optimizeStatements(node.getStatements()), node.getSourceSpan());
         }
-        if (stmt instanceof Ast.Stmt.If) {
-            Ast.Stmt.If ifStmt = (Ast.Stmt.If) stmt;
-            Ast.Expr.T condition = optimizeExpr(ifStmt.getCondition());
-            Ast.Stmt.T thenStmt = optimizeStmt(ifStmt.getThenStmt());
-            Ast.Stmt.T elseStmt = optimizeStmt(ifStmt.getElseStmt());
-            Boolean constant = boolValue(condition);
-            if (Boolean.TRUE.equals(constant)) {
-                return thenStmt;
+        if (statement instanceof TypedAst.If) {
+            TypedAst.If node = (TypedAst.If) statement;
+            TypedAst.Expr condition = optimizeExpression(node.getCondition());
+            TypedAst.Stmt thenStatement = optimizeStatement(node.getThenStatement());
+            TypedAst.Stmt elseStatement = node.getElseStatement() == null
+                    ? null : optimizeStatement(node.getElseStatement());
+            Boolean value = boolValue(condition);
+            if (Boolean.TRUE.equals(value)) {
+                return thenStatement;
             }
-            if (Boolean.FALSE.equals(constant)) {
-                return elseStmt == null ? new Ast.Stmt.Block(new ArrayList<Ast.Stmt.T>(), ifStmt.getLineNum()) : elseStmt;
+            if (Boolean.FALSE.equals(value)) {
+                return elseStatement == null
+                        ? new TypedAst.Block(
+                                new ArrayList<TypedAst.Stmt>(), node.getSourceSpan())
+                        : elseStatement;
             }
-            return new Ast.Stmt.If(condition, thenStmt, elseStmt, ifStmt.getLineNum());
+            return new TypedAst.If(
+                    condition, thenStatement, elseStatement, node.getSourceSpan());
         }
-        if (stmt instanceof Ast.Stmt.While) {
-            Ast.Stmt.While whileStmt = (Ast.Stmt.While) stmt;
-            Ast.Expr.T condition = optimizeExpr(whileStmt.getCondition());
+        if (statement instanceof TypedAst.While) {
+            TypedAst.While node = (TypedAst.While) statement;
+            TypedAst.Expr condition = optimizeExpression(node.getCondition());
             if (Boolean.FALSE.equals(boolValue(condition))) {
-                return new Ast.Stmt.Block(new ArrayList<Ast.Stmt.T>(), whileStmt.getLineNum());
+                return new TypedAst.Block(
+                        new ArrayList<TypedAst.Stmt>(), node.getSourceSpan());
             }
-            return new Ast.Stmt.While(condition, optimizeStmt(whileStmt.getBody()), whileStmt.getLineNum());
+            return new TypedAst.While(
+                    condition, optimizeStatement(node.getBody()), node.getSourceSpan());
         }
-        if (stmt instanceof Ast.Stmt.For) {
-            Ast.Stmt.For forStmt = (Ast.Stmt.For) stmt;
-            Ast.Stmt.T init = optimizeStmt(forStmt.getInit());
-            Ast.Expr.T condition = optimizeExpr(forStmt.getCondition());
-            Ast.Stmt.T update = optimizeStmt(forStmt.getUpdate());
-            Ast.Stmt.T body = optimizeStmt(forStmt.getBody());
-            return new Ast.Stmt.For(init, condition, update, body, forStmt.getLineNum());
+        if (statement instanceof TypedAst.For) {
+            TypedAst.For node = (TypedAst.For) statement;
+            return new TypedAst.For(
+                    node.getInitializer() == null ? null : optimizeStatement(node.getInitializer()),
+                    optimizeExpression(node.getCondition()),
+                    node.getUpdate() == null ? null : optimizeStatement(node.getUpdate()),
+                    optimizeStatement(node.getBody()), node.getSourceSpan());
         }
-        if (stmt instanceof Ast.Stmt.Return) {
-            Ast.Stmt.Return ret = (Ast.Stmt.Return) stmt;
-            return new Ast.Stmt.Return(optimizeExpr(ret.getExpr()), ret.getLineNum());
+        if (statement instanceof TypedAst.Return) {
+            TypedAst.Return node = (TypedAst.Return) statement;
+            return new TypedAst.Return(
+                    optimizeExpression(node.getExpression()), node.getSourceSpan());
         }
-        if (stmt instanceof Ast.Stmt.Printf) {
-            Ast.Stmt.Printf printf = (Ast.Stmt.Printf) stmt;
-            ArrayList<Ast.Expr.T> exprs = new ArrayList<Ast.Expr.T>();
-            for (Ast.Expr.T expr : printf.getExprs()) {
-                exprs.add(optimizeExpr(expr));
-            }
-            return new Ast.Stmt.Printf(printf.getFormat(), exprs, printf.getLineNum());
+        if (statement instanceof TypedAst.Printf) {
+            TypedAst.Printf node = (TypedAst.Printf) statement;
+            return new TypedAst.Printf(node.getFormat(), optimizeExpressions(node.getExpressions()),
+                    node.getSourceSpan());
         }
-        if (stmt instanceof Ast.Stmt.Call) {
-            Ast.Stmt.Call call = (Ast.Stmt.Call) stmt;
-            ArrayList<Ast.Expr.T> args = optimizeExprList(call.getInputParams());
-            Ast.Stmt.Call optimized = new Ast.Stmt.Call(call.getName(), args, call.getLineNum());
-            optimized.setReturnType(call.getReturnType());
-            return optimized;
+        if (statement instanceof TypedAst.CallStmt) {
+            TypedAst.CallStmt node = (TypedAst.CallStmt) statement;
+            return new TypedAst.CallStmt(node.getMethod(), optimizeExpressions(node.getArguments()),
+                    node.getSourceSpan());
         }
-        return stmt;
+        return statement;
     }
 
-    private ArrayList<Ast.Expr.T> optimizeExprList(ArrayList<Ast.Expr.T> exprs) {
-        ArrayList<Ast.Expr.T> result = new ArrayList<Ast.Expr.T>();
-        if (exprs != null) {
-            for (Ast.Expr.T expr : exprs) {
-                result.add(optimizeExpr(expr));
-            }
+    private List<TypedAst.Expr> optimizeExpressions(List<TypedAst.Expr> expressions) {
+        ArrayList<TypedAst.Expr> result = new ArrayList<TypedAst.Expr>();
+        for (TypedAst.Expr expression : expressions) {
+            result.add(optimizeExpression(expression));
         }
         return result;
     }
 
-    private Ast.Expr.T optimizeExpr(Ast.Expr.T expr) {
-        if (expr == null) {
+    private TypedAst.Expr optimizeExpression(TypedAst.Expr expression) {
+        if (expression == null) {
             return null;
         }
-        if (expr instanceof Ast.Expr.Add) {
-            Ast.Expr.Add node = (Ast.Expr.Add) expr;
-            return foldArithmetic("+", optimizeExpr(node.getLeft()), optimizeExpr(node.getRight()), node.getLineNum());
-        }
-        if (expr instanceof Ast.Expr.Sub) {
-            Ast.Expr.Sub node = (Ast.Expr.Sub) expr;
-            return foldArithmetic("-", optimizeExpr(node.getLeft()), optimizeExpr(node.getRight()), node.getLineNum());
-        }
-        if (expr instanceof Ast.Expr.Mul) {
-            Ast.Expr.Mul node = (Ast.Expr.Mul) expr;
-            return foldArithmetic("*", optimizeExpr(node.getLeft()), optimizeExpr(node.getRight()), node.getLineNum());
-        }
-        if (expr instanceof Ast.Expr.Div) {
-            Ast.Expr.Div node = (Ast.Expr.Div) expr;
-            return foldArithmetic("/", optimizeExpr(node.getLeft()), optimizeExpr(node.getRight()), node.getLineNum());
-        }
-        if (expr instanceof Ast.Expr.Mod) {
-            Ast.Expr.Mod node = (Ast.Expr.Mod) expr;
-            return foldArithmetic("%", optimizeExpr(node.getLeft()), optimizeExpr(node.getRight()), node.getLineNum());
-        }
-        if (expr instanceof Ast.Expr.And) {
-            Ast.Expr.And node = (Ast.Expr.And) expr;
-            Ast.Expr.T left = optimizeExpr(node.getLeft());
-            Ast.Expr.T right = optimizeExpr(node.getRight());
-            Boolean leftValue = boolValue(left);
-            Boolean rightValue = boolValue(right);
-            if (Boolean.FALSE.equals(leftValue)) return new Ast.Expr.False(node.getLineNum());
-            if (Boolean.TRUE.equals(leftValue)) return right;
-            if (rightValue != null) {
-                if (rightValue.booleanValue()) {
-                    return left;
-                }
-                if (canDiscardEvaluation(left)) {
-                    return new Ast.Expr.False(node.getLineNum());
-                }
+        if (expression instanceof TypedAst.UnaryMinus) {
+            TypedAst.UnaryMinus node = (TypedAst.UnaryMinus) expression;
+            TypedAst.Expr inner = optimizeExpression(node.getExpression());
+            if (inner instanceof TypedAst.IntLiteral) {
+                return new TypedAst.IntLiteral(-((TypedAst.IntLiteral) inner).getValue(), null,
+                        node.getSourceSpan());
             }
-            return new Ast.Expr.And(left, right, node.getLineNum());
+            if (inner instanceof TypedAst.FloatLiteral) {
+                return new TypedAst.FloatLiteral(-((TypedAst.FloatLiteral) inner).getValue(), null,
+                        node.getSourceSpan());
+            }
+            if (inner instanceof TypedAst.DoubleLiteral) {
+                return new TypedAst.DoubleLiteral(-((TypedAst.DoubleLiteral) inner).getValue(), null,
+                        node.getSourceSpan());
+            }
+            return new TypedAst.UnaryMinus(node.getType(), inner, node.getSourceSpan());
         }
-        if (expr instanceof Ast.Expr.Or) {
-            Ast.Expr.Or node = (Ast.Expr.Or) expr;
-            Ast.Expr.T left = optimizeExpr(node.getLeft());
-            Ast.Expr.T right = optimizeExpr(node.getRight());
+        if (isArithmetic(expression)) {
+            TypedAst.BinaryExpr node = (TypedAst.BinaryExpr) expression;
+            return foldArithmetic(arithmeticOperator(expression), optimizeExpression(node.getLeft()),
+                    optimizeExpression(node.getRight()), node.getType(), node.getSourceSpan());
+        }
+        if (expression instanceof TypedAst.And || expression instanceof TypedAst.Or) {
+            TypedAst.BinaryExpr node = (TypedAst.BinaryExpr) expression;
+            TypedAst.Expr left = optimizeExpression(node.getLeft());
+            TypedAst.Expr right = optimizeExpression(node.getRight());
             Boolean leftValue = boolValue(left);
             Boolean rightValue = boolValue(right);
-            if (Boolean.TRUE.equals(leftValue)) return new Ast.Expr.True(node.getLineNum());
+            if (expression instanceof TypedAst.And) {
+                if (Boolean.FALSE.equals(leftValue)) return bool(false, node.getSourceSpan());
+                if (Boolean.TRUE.equals(leftValue)) return right;
+                if (Boolean.TRUE.equals(rightValue)) return left;
+                if (Boolean.FALSE.equals(rightValue) && canDiscardEvaluation(left)) {
+                    return bool(false, node.getSourceSpan());
+                }
+                return new TypedAst.And(left, right, node.getSourceSpan());
+            }
+            if (Boolean.TRUE.equals(leftValue)) return bool(true, node.getSourceSpan());
             if (Boolean.FALSE.equals(leftValue)) return right;
-            if (rightValue != null) {
-                if (!rightValue.booleanValue()) {
-                    return left;
-                }
-                if (canDiscardEvaluation(left)) {
-                    return new Ast.Expr.True(node.getLineNum());
-                }
+            if (Boolean.FALSE.equals(rightValue)) return left;
+            if (Boolean.TRUE.equals(rightValue) && canDiscardEvaluation(left)) {
+                return bool(true, node.getSourceSpan());
             }
-            return new Ast.Expr.Or(left, right, node.getLineNum());
+            return new TypedAst.Or(left, right, node.getSourceSpan());
         }
-        if (expr instanceof Ast.Expr.Not) {
-            Ast.Expr.Not node = (Ast.Expr.Not) expr;
-            Ast.Expr.T inner = optimizeExpr(node.getExpr());
+        if (expression instanceof TypedAst.Not) {
+            TypedAst.Not node = (TypedAst.Not) expression;
+            TypedAst.Expr inner = optimizeExpression(node.getExpression());
             Boolean value = boolValue(inner);
-            if (value != null) {
-                return value ? new Ast.Expr.False(node.getLineNum()) : new Ast.Expr.True(node.getLineNum());
-            }
-            Ast.Expr.Not optimized = new Ast.Expr.Not(inner);
-            optimized.setLineNum(node.getLineNum());
-            return optimized;
+            return value == null ? new TypedAst.Not(inner, node.getSourceSpan())
+                    : bool(!value.booleanValue(), node.getSourceSpan());
         }
-        if (expr instanceof Ast.Expr.GT) {
-            Ast.Expr.GT node = (Ast.Expr.GT) expr;
-            return foldComparison(">", optimizeExpr(node.getLeft()), optimizeExpr(node.getRight()), node.getLineNum());
+        if (isComparison(expression)) {
+            TypedAst.BinaryExpr node = (TypedAst.BinaryExpr) expression;
+            return foldComparison(comparisonOperator(expression), optimizeExpression(node.getLeft()),
+                    optimizeExpression(node.getRight()), node.getSourceSpan());
         }
-        if (expr instanceof Ast.Expr.LT) {
-            Ast.Expr.LT node = (Ast.Expr.LT) expr;
-            return foldComparison("<", optimizeExpr(node.getLeft()), optimizeExpr(node.getRight()), node.getLineNum());
+        if (expression instanceof TypedAst.Call) {
+            TypedAst.Call node = (TypedAst.Call) expression;
+            return new TypedAst.Call(node.getMethod(), optimizeExpressions(node.getArguments()),
+                    node.getType(), node.getSourceSpan());
         }
-        if (expr instanceof Ast.Expr.GTE) {
-            Ast.Expr.GTE node = (Ast.Expr.GTE) expr;
-            return foldComparison(">=", optimizeExpr(node.getLeft()), optimizeExpr(node.getRight()), node.getLineNum());
+        if (expression instanceof TypedAst.ArrayAccess) {
+            TypedAst.ArrayAccess node = (TypedAst.ArrayAccess) expression;
+            return new TypedAst.ArrayAccess(node.getArray(), optimizeExpression(node.getIndex()),
+                    node.getType(), node.getSourceSpan());
         }
-        if (expr instanceof Ast.Expr.LTE) {
-            Ast.Expr.LTE node = (Ast.Expr.LTE) expr;
-            return foldComparison("<=", optimizeExpr(node.getLeft()), optimizeExpr(node.getRight()), node.getLineNum());
-        }
-        if (expr instanceof Ast.Expr.EQ) {
-            Ast.Expr.EQ node = (Ast.Expr.EQ) expr;
-            return foldComparison("==", optimizeExpr(node.getLeft()), optimizeExpr(node.getRight()), node.getLineNum());
-        }
-        if (expr instanceof Ast.Expr.NEQ) {
-            Ast.Expr.NEQ node = (Ast.Expr.NEQ) expr;
-            return foldComparison("!=", optimizeExpr(node.getLeft()), optimizeExpr(node.getRight()), node.getLineNum());
-        }
-        if (expr instanceof Ast.Expr.Call) {
-            Ast.Expr.Call call = (Ast.Expr.Call) expr;
-            Ast.Expr.Call optimized = new Ast.Expr.Call(call.getName(), optimizeExprList(call.getInputParams()),
-                    call.getLineNum(), call.getReturnType());
-            return optimized;
-        }
-        if (expr instanceof Ast.Expr.ArrayAccess) {
-            Ast.Expr.ArrayAccess access = (Ast.Expr.ArrayAccess) expr;
-            Ast.Expr.ArrayAccess optimized = new Ast.Expr.ArrayAccess(access.getArrayName(),
-                    optimizeExpr(access.getIndex()), access.getLineNum());
-            optimized.setElementType(access.getElementType());
-            return optimized;
-        }
-        return expr;
+        return expression;
     }
 
-    private Ast.Expr.T foldArithmetic(String op, Ast.Expr.T left, Ast.Expr.T right, int lineNum) {
-        Ast.Expr.T simplified = simplifyArithmeticIdentity(op, left, right, lineNum);
-        if (simplified != null) {
-            return simplified;
-        }
-        if (left instanceof Ast.Expr.Number && right instanceof Ast.Expr.Number) {
-            Ast.Expr.Number l = (Ast.Expr.Number) left;
-            Ast.Expr.Number r = (Ast.Expr.Number) right;
-            if (("/".equals(op) || "%".equals(op)) && isZero(r)) {
-                return rebuildArithmetic(op, left, right, lineNum);
+    private TypedAst.Expr foldArithmetic(String operator, TypedAst.Expr left, TypedAst.Expr right,
+                                         TypedAst.Type resultType, SourceSpan sourceSpan) {
+        if (isNumberLiteral(left) && isNumberLiteral(right)) {
+            if (("/".equals(operator) || "%".equals(operator)) && isZero(right)) {
+                return rebuildArithmetic(operator, left, right, resultType, sourceSpan);
             }
-            return number(resultType(l, r), calculate(op, l, r), lineNum);
+            return number(resultType, calculate(operator, left, right, resultType), sourceSpan);
         }
-        return rebuildArithmetic(op, left, right, lineNum);
+        TypedAst.Expr simplified =
+                simplifyArithmetic(operator, left, right, resultType, sourceSpan);
+        return simplified == null
+                ? rebuildArithmetic(operator, left, right, resultType, sourceSpan)
+                : simplified;
     }
 
-    private Ast.Expr.T simplifyArithmeticIdentity(String op, Ast.Expr.T left, Ast.Expr.T right, int lineNum) {
-        if ("+".equals(op)) {
-            if (isZero(left)) return right;
-            if (isZero(right)) return left;
-        } else if ("-".equals(op)) {
-            if (isZero(right)) return left;
-        } else if ("*".equals(op)) {
-            if (isZero(left) && canDiscardEvaluation(right)) return zeroFor(left, right, lineNum);
-            if (isZero(right) && canDiscardEvaluation(left)) return zeroFor(left, right, lineNum);
-            if (isOne(left)) return right;
-            if (isOne(right)) return left;
-        } else if ("/".equals(op)) {
-            if (isOne(right)) return left;
-            if (isZero(left) && !isZero(right) && canDiscardEvaluation(right)) return zeroFor(left, right, lineNum);
-        } else if ("%".equals(op)) {
-            if (isZero(left) && !isZero(right) && canDiscardEvaluation(right)) return zeroFor(left, right, lineNum);
+    private TypedAst.Expr simplifyArithmetic(String operator, TypedAst.Expr left, TypedAst.Expr right,
+                                             TypedAst.Type resultType, SourceSpan sourceSpan) {
+        boolean integerOperation = resultType == TypedAst.Type.INT;
+        if ("+".equals(operator)) {
+            if (integerOperation && isZero(left)) return right;
+            if (integerOperation && isZero(right)) return left;
+        } else if ("-".equals(operator)) {
+            if (integerOperation && isZero(right)) return left;
+        } else if ("*".equals(operator)) {
+            if (integerOperation && isZero(left) && canDiscardEvaluation(right)) {
+                return number(resultType, 0, sourceSpan);
+            }
+            if (integerOperation && isZero(right) && canDiscardEvaluation(left)) {
+                return number(resultType, 0, sourceSpan);
+            }
+            if (isOne(left, resultType) && right.getType() == resultType) return right;
+            if (isOne(right, resultType) && left.getType() == resultType) return left;
+        } else if ("/".equals(operator) && isOne(right, resultType) && left.getType() == resultType) {
+            return left;
         }
         return null;
     }
 
-    private boolean canDiscardEvaluation(Ast.Expr.T expr) {
-        if (expr == null) {
-            return true;
+    private TypedAst.Expr foldComparison(String operator, TypedAst.Expr left,
+                                         TypedAst.Expr right, SourceSpan sourceSpan) {
+        if (isNumberLiteral(left) && isNumberLiteral(right)) {
+            return bool(compare(operator, left, right), sourceSpan);
         }
-        if (expr instanceof Ast.Expr.Number
-                || expr instanceof Ast.Expr.True
-                || expr instanceof Ast.Expr.False
-                || expr instanceof Ast.Expr.Id
-                || expr instanceof Ast.Expr.Str
-                || expr instanceof Ast.Expr.ArrayLength) {
-            return true;
+        Boolean leftBool = boolValue(left);
+        Boolean rightBool = boolValue(right);
+        if (leftBool != null && rightBool != null
+                && ("==".equals(operator) || "!=".equals(operator))) {
+            boolean equal = leftBool.booleanValue() == rightBool.booleanValue();
+            return bool("==".equals(operator) == equal, sourceSpan);
         }
-        if (expr instanceof Ast.Expr.Call || expr instanceof Ast.Expr.ArrayAccess) {
-            return false;
-        }
-        if (expr instanceof Ast.Expr.Not) {
-            return canDiscardEvaluation(((Ast.Expr.Not) expr).getExpr());
-        }
-        if (expr instanceof Ast.Expr.Add) {
-            Ast.Expr.Add node = (Ast.Expr.Add) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.Sub) {
-            Ast.Expr.Sub node = (Ast.Expr.Sub) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.Mul) {
-            Ast.Expr.Mul node = (Ast.Expr.Mul) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.Div) {
-            Ast.Expr.Div node = (Ast.Expr.Div) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.Mod) {
-            Ast.Expr.Mod node = (Ast.Expr.Mod) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.And) {
-            Ast.Expr.And node = (Ast.Expr.And) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.Or) {
-            Ast.Expr.Or node = (Ast.Expr.Or) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.GT) {
-            Ast.Expr.GT node = (Ast.Expr.GT) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.LT) {
-            Ast.Expr.LT node = (Ast.Expr.LT) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.GTE) {
-            Ast.Expr.GTE node = (Ast.Expr.GTE) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.LTE) {
-            Ast.Expr.LTE node = (Ast.Expr.LTE) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.EQ) {
-            Ast.Expr.EQ node = (Ast.Expr.EQ) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        if (expr instanceof Ast.Expr.NEQ) {
-            Ast.Expr.NEQ node = (Ast.Expr.NEQ) expr;
-            return canDiscardEvaluation(node.getLeft()) && canDiscardEvaluation(node.getRight());
-        }
-        return false;
+        return rebuildComparison(operator, left, right, sourceSpan);
     }
 
-    private Ast.Expr.T foldComparison(String op, Ast.Expr.T left, Ast.Expr.T right, int lineNum) {
-        if (left instanceof Ast.Expr.Number && right instanceof Ast.Expr.Number) {
-            boolean value = compare(op, (Ast.Expr.Number) left, (Ast.Expr.Number) right);
-            return value ? new Ast.Expr.True(lineNum) : new Ast.Expr.False(lineNum);
+    private EvaluationEffect evaluationEffect(TypedAst.Expr expression) {
+        if (expression == null || isNumberLiteral(expression)
+                || expression instanceof TypedAst.BoolLiteral
+                || expression instanceof TypedAst.Id
+                || expression instanceof TypedAst.StringLiteral) {
+            return EvaluationEffect.PURE;
         }
-        if (left instanceof Ast.Expr.True || left instanceof Ast.Expr.False) {
-            Boolean l = boolValue(left);
-            Boolean r = boolValue(right);
-            if (r != null && ("==".equals(op) || "!=".equals(op))) {
-                boolean equal = l.booleanValue() == r.booleanValue();
-                return ("==".equals(op) == equal) ? new Ast.Expr.True(lineNum) : new Ast.Expr.False(lineNum);
+        if (expression instanceof TypedAst.Call) {
+            return EvaluationEffect.HAS_SIDE_EFFECT;
+        }
+        if (expression instanceof TypedAst.ArrayAccess || expression instanceof TypedAst.ArrayLength) {
+            return EvaluationEffect.MAY_TRAP;
+        }
+        if (expression instanceof TypedAst.Not) {
+            return evaluationEffect(((TypedAst.Not) expression).getExpression());
+        }
+        if (expression instanceof TypedAst.UnaryMinus) {
+            return evaluationEffect(((TypedAst.UnaryMinus) expression).getExpression());
+        }
+        if (expression instanceof TypedAst.BinaryExpr) {
+            TypedAst.BinaryExpr binary = (TypedAst.BinaryExpr) expression;
+            EvaluationEffect children = EvaluationEffect.combine(
+                    evaluationEffect(binary.getLeft()), evaluationEffect(binary.getRight()));
+            if (expression instanceof TypedAst.Mod
+                    || (expression instanceof TypedAst.Div && expression.getType() == TypedAst.Type.INT)) {
+                return EvaluationEffect.combine(children, EvaluationEffect.MAY_TRAP);
             }
+            return children;
         }
-        return rebuildComparison(op, left, right, lineNum);
+        return EvaluationEffect.HAS_SIDE_EFFECT;
     }
 
-    private Ast.Expr.T rebuildArithmetic(String op, Ast.Expr.T left, Ast.Expr.T right, int lineNum) {
-        if ("+".equals(op)) return new Ast.Expr.Add(left, right, lineNum);
-        if ("-".equals(op)) return new Ast.Expr.Sub(left, right, lineNum);
-        if ("*".equals(op)) return new Ast.Expr.Mul(left, right, lineNum);
-        if ("/".equals(op)) return new Ast.Expr.Div(left, right, lineNum);
-        return new Ast.Expr.Mod(left, right, lineNum);
+    private boolean canDiscardEvaluation(TypedAst.Expr expression) {
+        return evaluationEffect(expression) == EvaluationEffect.PURE;
     }
 
-    private Ast.Expr.T rebuildComparison(String op, Ast.Expr.T left, Ast.Expr.T right, int lineNum) {
-        if (">".equals(op)) return new Ast.Expr.GT(left, right, lineNum);
-        if ("<".equals(op)) return new Ast.Expr.LT(left, right, lineNum);
-        if (">=".equals(op)) return new Ast.Expr.GTE(left, right, lineNum);
-        if ("<=".equals(op)) return new Ast.Expr.LTE(left, right, lineNum);
-        if ("==".equals(op)) return new Ast.Expr.EQ(left, right, lineNum);
-        return new Ast.Expr.NEQ(left, right, lineNum);
+    private TypedAst.Expr rebuildArithmetic(String operator, TypedAst.Expr left, TypedAst.Expr right,
+                                            TypedAst.Type type, SourceSpan sourceSpan) {
+        if ("+".equals(operator)) return new TypedAst.Add(type, left, right, sourceSpan);
+        if ("-".equals(operator)) return new TypedAst.Sub(type, left, right, sourceSpan);
+        if ("*".equals(operator)) return new TypedAst.Mul(type, left, right, sourceSpan);
+        if ("/".equals(operator)) return new TypedAst.Div(type, left, right, sourceSpan);
+        return new TypedAst.Mod(left, right, sourceSpan);
     }
 
-    private Boolean boolValue(Ast.Expr.T expr) {
-        if (expr instanceof Ast.Expr.True) return Boolean.TRUE;
-        if (expr instanceof Ast.Expr.False) return Boolean.FALSE;
-        return null;
+    private TypedAst.Expr rebuildComparison(String operator, TypedAst.Expr left,
+                                            TypedAst.Expr right, SourceSpan sourceSpan) {
+        if (">".equals(operator)) return new TypedAst.GT(left, right, sourceSpan);
+        if ("<".equals(operator)) return new TypedAst.LT(left, right, sourceSpan);
+        if (">=".equals(operator)) return new TypedAst.GTE(left, right, sourceSpan);
+        if ("<=".equals(operator)) return new TypedAst.LTE(left, right, sourceSpan);
+        if ("==".equals(operator)) return new TypedAst.EQ(left, right, sourceSpan);
+        return new TypedAst.NEQ(left, right, sourceSpan);
     }
 
-    private boolean isZero(Ast.Expr.T expr) {
-        return expr instanceof Ast.Expr.Number && numericValue((Ast.Expr.Number) expr).doubleValue() == 0.0d;
-    }
-
-    private boolean isOne(Ast.Expr.T expr) {
-        return expr instanceof Ast.Expr.Number && numericValue((Ast.Expr.Number) expr).doubleValue() == 1.0d;
-    }
-
-    private Ast.Expr.T zeroFor(Ast.Expr.T left, Ast.Expr.T right, int lineNum) {
-        Ast.Type.T type = left instanceof Ast.Expr.Number && right instanceof Ast.Expr.Number
-                ? resultType((Ast.Expr.Number) left, (Ast.Expr.Number) right)
-                : new Ast.Type.Int();
-        return number(type, 0, lineNum);
-    }
-
-    private Ast.Type.T resultType(Ast.Expr.Number left, Ast.Expr.Number right) {
-        if (left.getType().getKind() == TypeKind.DOUBLE || right.getType().getKind() == TypeKind.DOUBLE) {
-            return new Ast.Type.Double();
+    private TypedAst.Expr number(TypedAst.Type type, Number value, SourceSpan sourceSpan) {
+        if (type == TypedAst.Type.DOUBLE) {
+            return new TypedAst.DoubleLiteral(value.doubleValue(), null, sourceSpan);
         }
-        if (left.getType().getKind() == TypeKind.FLOAT || right.getType().getKind() == TypeKind.FLOAT) {
-            return new Ast.Type.Float();
+        if (type == TypedAst.Type.FLOAT) {
+            return new TypedAst.FloatLiteral(value.floatValue(), null, sourceSpan);
         }
-        return new Ast.Type.Int();
+        return new TypedAst.IntLiteral(value.intValue(), null, sourceSpan);
     }
 
-    private Ast.Expr.Number number(Ast.Type.T type, Object value, int lineNum) {
-        if (type.getKind() == TypeKind.DOUBLE) {
-            return new Ast.Expr.Number(type, Double.valueOf(asDouble(value)), lineNum);
-        }
-        if (type.getKind() == TypeKind.FLOAT) {
-            return new Ast.Expr.Number(type, Float.valueOf((float) asDouble(value)), lineNum);
-        }
-        return new Ast.Expr.Number(type, Integer.valueOf((int) asDouble(value)), lineNum);
-    }
-
-    private Object calculate(String op, Ast.Expr.Number left, Ast.Expr.Number right) {
-        Ast.Type.T type = resultType(left, right);
-        if (type.getKind() == TypeKind.INT) {
+    private Number calculate(String operator, TypedAst.Expr left, TypedAst.Expr right,
+                             TypedAst.Type type) {
+        if (type == TypedAst.Type.INT) {
             int l = numericValue(left).intValue();
             int r = numericValue(right).intValue();
-            if ("+".equals(op)) return l + r;
-            if ("-".equals(op)) return l - r;
-            if ("*".equals(op)) return l * r;
-            if ("/".equals(op)) return l / r;
+            if ("+".equals(operator)) return l + r;
+            if ("-".equals(operator)) return l - r;
+            if ("*".equals(operator)) return l * r;
+            if ("/".equals(operator)) return l / r;
             return l % r;
         }
-        double l = numericValue(left).doubleValue();
-        double r = numericValue(right).doubleValue();
-        if ("+".equals(op)) return l + r;
-        if ("-".equals(op)) return l - r;
-        if ("*".equals(op)) return l * r;
-        if ("/".equals(op)) return l / r;
-        return l % r;
+        if (type == TypedAst.Type.FLOAT) {
+            float l = numericValue(left).floatValue();
+            float r = numericValue(right).floatValue();
+            if ("+".equals(operator)) return l + r;
+            if ("-".equals(operator)) return l - r;
+            if ("*".equals(operator)) return l * r;
+            return l / r;
+        }
+        double l = doubleValueOf(left);
+        double r = doubleValueOf(right);
+        if ("+".equals(operator)) return l + r;
+        if ("-".equals(operator)) return l - r;
+        if ("*".equals(operator)) return l * r;
+        return l / r;
     }
 
-    private boolean compare(String op, Ast.Expr.Number left, Ast.Expr.Number right) {
-        double l = numericValue(left).doubleValue();
-        double r = numericValue(right).doubleValue();
-        if (">".equals(op)) return l > r;
-        if ("<".equals(op)) return l < r;
-        if (">=".equals(op)) return l >= r;
-        if ("<=".equals(op)) return l <= r;
-        if ("==".equals(op)) return l == r;
+    /**
+     * 取字面量在 double 上下文中的值。
+     *
+     * <p>源码无后缀小数保留上下文定型规则；显式 float 和折叠后的常量按已确定的
+     * float 值展宽。共享 TypedAst 的转换入口，避免优化器与 IR 翻译重新解释常量。</p>
+     */
+    private double doubleValueOf(TypedAst.Expr expression) {
+        if (expression instanceof TypedAst.FloatLiteral) {
+            return ((TypedAst.FloatLiteral) expression).getDoubleValue();
+        }
+        return numericValue(expression).doubleValue();
+    }
+
+    /**
+     * 折叠数值比较。操作数必须先按运行时的提升类型舍入，否则折叠结果会和后端不一致：
+     * {@code 16777217 > 16777216.0} 在 float 精度下为 false，若一律按 double 比较则为 true。
+     */
+    private boolean compare(String operator, TypedAst.Expr left, TypedAst.Expr right) {
+        TypedAst.Type type = promotedLiteralType(left, right);
+        double l = valueAs(left, type);
+        double r = valueAs(right, type);
+        if (">".equals(operator)) return l > r;
+        if ("<".equals(operator)) return l < r;
+        if (">=".equals(operator)) return l >= r;
+        if ("<=".equals(operator)) return l <= r;
+        if ("==".equals(operator)) return l == r;
         return l != r;
     }
 
-    private Number numericValue(Ast.Expr.Number number) {
-        Object value = number.getValue();
-        if (value instanceof Number) {
-            return (Number) value;
+    /** 数值字面量比较的操作数提升类型，与 SemanticVisitor 的提升规则保持一致。 */
+    private TypedAst.Type promotedLiteralType(TypedAst.Expr left, TypedAst.Expr right) {
+        if (left instanceof TypedAst.DoubleLiteral || right instanceof TypedAst.DoubleLiteral) {
+            return TypedAst.Type.DOUBLE;
         }
-        if (number.getType().getKind() == TypeKind.INT) {
-            return Integer.valueOf(value.toString());
+        if (left instanceof TypedAst.FloatLiteral || right instanceof TypedAst.FloatLiteral) {
+            return TypedAst.Type.FLOAT;
         }
-        if (number.getType().getKind() == TypeKind.FLOAT) {
-            return Float.valueOf(value.toString());
-        }
-        return Double.valueOf(value.toString());
+        return TypedAst.Type.INT;
     }
 
-    private double asDouble(Object value) {
-        return value instanceof Number ? ((Number) value).doubleValue() : Double.parseDouble(value.toString());
+    /**
+     * 按提升类型取值后再展宽为 double。int 和 float 到 double 都是无损的，
+     * 所以"按哪个类型取值"这一步（而不是比较宽度）才是与运行时对齐的关键。
+     */
+    private double valueAs(TypedAst.Expr expression, TypedAst.Type type) {
+        if (type == TypedAst.Type.INT) {
+            return numericValue(expression).intValue();
+        }
+        if (type == TypedAst.Type.FLOAT) {
+            return numericValue(expression).floatValue();
+        }
+        return doubleValueOf(expression);
+    }
+
+    private Number numericValue(TypedAst.Expr expression) {
+        if (expression instanceof TypedAst.IntLiteral) return ((TypedAst.IntLiteral) expression).getValue();
+        if (expression instanceof TypedAst.FloatLiteral) return ((TypedAst.FloatLiteral) expression).getValue();
+        return ((TypedAst.DoubleLiteral) expression).getValue();
+    }
+
+    private TypedAst.BoolLiteral bool(boolean value, SourceSpan sourceSpan) {
+        return new TypedAst.BoolLiteral(value, sourceSpan);
+    }
+
+    private Boolean boolValue(TypedAst.Expr expression) {
+        return expression instanceof TypedAst.BoolLiteral
+                ? Boolean.valueOf(((TypedAst.BoolLiteral) expression).getValue()) : null;
+    }
+
+    private boolean isZero(TypedAst.Expr expression) {
+        return isNumberLiteral(expression) && numericValue(expression).doubleValue() == 0.0d;
+    }
+
+    private boolean isOne(TypedAst.Expr expression, TypedAst.Type type) {
+        return isNumberLiteral(expression) && valueAs(expression, type) == 1.0d;
+    }
+
+    private boolean isNumberLiteral(TypedAst.Expr expression) {
+        return expression instanceof TypedAst.IntLiteral
+                || expression instanceof TypedAst.FloatLiteral
+                || expression instanceof TypedAst.DoubleLiteral;
+    }
+
+    private boolean isArithmetic(TypedAst.Expr expression) {
+        return expression instanceof TypedAst.Add || expression instanceof TypedAst.Sub
+                || expression instanceof TypedAst.Mul || expression instanceof TypedAst.Div
+                || expression instanceof TypedAst.Mod;
+    }
+
+    private String arithmeticOperator(TypedAst.Expr expression) {
+        if (expression instanceof TypedAst.Add) return "+";
+        if (expression instanceof TypedAst.Sub) return "-";
+        if (expression instanceof TypedAst.Mul) return "*";
+        if (expression instanceof TypedAst.Div) return "/";
+        return "%";
+    }
+
+    private boolean isComparison(TypedAst.Expr expression) {
+        return expression instanceof TypedAst.EQ || expression instanceof TypedAst.NEQ
+                || expression instanceof TypedAst.GT || expression instanceof TypedAst.LT
+                || expression instanceof TypedAst.GTE || expression instanceof TypedAst.LTE;
+    }
+
+    private String comparisonOperator(TypedAst.Expr expression) {
+        if (expression instanceof TypedAst.EQ) return "==";
+        if (expression instanceof TypedAst.NEQ) return "!=";
+        if (expression instanceof TypedAst.GT) return ">";
+        if (expression instanceof TypedAst.LT) return "<";
+        if (expression instanceof TypedAst.GTE) return ">=";
+        return "<=";
+    }
+
+    private enum EvaluationEffect {
+        PURE,
+        MAY_TRAP,
+        HAS_SIDE_EFFECT;
+
+        static EvaluationEffect combine(EvaluationEffect left, EvaluationEffect right) {
+            return left.ordinal() >= right.ordinal() ? left : right;
+        }
     }
 }

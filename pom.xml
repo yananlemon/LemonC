@@ -6,7 +6,7 @@
 
 	<groupId>site.ilemon.compiler</groupId>
 	<artifactId>LemonC</artifactId>
-	<version>0.1-beta</version>
+	<version>0.2.0</version>
 
 	<name>LemonC</name>
 
@@ -27,7 +27,7 @@
 		<dependency>
 			<groupId>junit</groupId>
 			<artifactId>junit</artifactId>
-			<version>4.11</version>
+			<version>4.13.2</version>
 			<scope>test</scope>
 		</dependency>
 		<dependency>

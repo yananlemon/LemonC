@@ -1,4 +1,8 @@
-LemonC 包括完整的编译器前端，目标代码是Java 字节码，可以运行在JVM之上。
+> 状态：JVM 指令教学补充材料，已按 2026-07-28 主链路校正。完整架构与语言边界分别见
+> [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) 和
+> [`docs/LEMONC_FEATURES.md`](../docs/LEMONC_FEATURES.md)。
+
+LemonC 包括完整的编译器前端、typed LemonIR 中间层、JVM 后端和 LemonVM 后端。默认目标代码可以生成 Java 字节码运行在 JVM 之上，也可以通过 `--target vm` / `--run-vm` 走自研 LemonVM。
 [toc]
 # 1 LemonC介绍
 
@@ -8,14 +12,14 @@ Lemon语言支持的运算符见下表：
 优先级 | 运算符|说明
 ---|---|---
 2|!|逻辑非
-3|*,/|乘，除
+3|*,/,%|乘，除，取模
 4|+,-|加，减
-6|>,<,|
+6|>,<,>=,<=,==,!=|比较
 11|&&|逻辑与
 12|\|\||逻辑或
 14|=|赋值
 
-**>=,<=,==,!=** 这些运算符暂不支持，它们的实现非常简单，和LemonC中已经实现的>,<非常类似。
+当前实现已支持 `>=`、`<=`、`==`、`!=`，并覆盖 int/float/double 的比较语义。
 
 ## 1.2 关键字
 LemonC中的关键字是Java语言的子集，下表列出了关键字：  
@@ -27,17 +31,24 @@ void|
 main|
 int|整型数字
 float|浮点型数字
+double|双精度浮点数字
 bool|
+String|保留关键字；当前不支持 String 变量、参数或返回值
 if|
+else|
 true|
 false|
 while|
+for|
+break|
+continue|
+return|
 printf|
-printNewLine|
+printLine|
 
-~~在LemonC的源代码中，保留了bool关键字，但是并不支持直接在控制流语句中使用bool类型的变量，后续版本可能考虑支持。~~
+当前实现支持 bool 变量、bool 字面量、逻辑表达式和控制流条件中的 bool 类型。
 ## 1.3 控制流
-LemonC中的控制流只有两种，if和while。
+LemonC 当前支持 `if/else`、`while`、`for`、`break` 和 `continue`。
 if的代码示例如下所示：
 ```
 int a;
@@ -48,7 +59,7 @@ if( !( 1 > 0 ) || !(10 > 9) && (5 < 4)   ){
 }
 printf("a=%d\n",a);// 13
 ```
-while的代码示例如下所示，while不支持break。
+while 的代码示例如下所示，循环内部支持 `break` 和 `continue`。
 ```
 class Iteration02{
 	void main(){
@@ -67,7 +78,7 @@ class Iteration02{
 其中bool 表达式支持and，or，not（即&&,||,!），逻辑运算符的优先级请参考1.1运算符。
 
 # 2 JVM字节码介绍
-在LemonC中，用到了如下JVM指令：
+JVM 后端由 LemonIR 降低到 JVM 指令 IR，再由 `ByteCodeGenerator` 生成 Jasmin。LemonC 中用到了如下 JVM 指令：
 1. 加载和存储指令
 2. 算术指令
 3. 转移指令
@@ -82,7 +93,8 @@ ldc | ldc "hello" | 将字符串hello加载到操作数栈栈顶
 istore | istore index | 将操作数栈栈顶int类型的数字存储到局部变量表索引为index处
 iload | iload index | 加载局部变量表中索引为index的int变量到操作数栈
 
-与上述加载和存储指令类似，float类型的操作的指令是：fstore和fload。
+与上述加载和存储指令类似，float 使用 `fstore`/`fload`，double 使用
+`dstore`/`dload`，数组引用使用 `astore`/`aload`。
 
 
 ## 2.2 算术指令
@@ -94,6 +106,10 @@ iadd | 将栈顶两int型数值相加并将结果压入栈顶
 isub | 将栈顶两int型数值相减并将结果压入栈顶
 imul | 将栈顶两int型数值相乘并将结果压入栈顶
 idiv | 将栈顶两int型数值相除并将结果压入栈顶
+irem | 将栈顶两int型数值取模并将结果压入栈顶
+
+float 和 double 分别使用 `fadd/fsub/fmul/fdiv` 与
+`dadd/dsub/dmul/ddiv`；数值宽化使用 `i2f`、`i2d`、`f2d`。
 ## 2.3 转移指令
 转移指令用来控制程序执行流程，在LemonC中用到了如下指令：  
 
@@ -104,12 +120,16 @@ if_icmplt | 如果次栈顶元素小于栈顶则跳转到指定标号处执行
 fcmpl | compare two floats. If same, pushes 0; else if value 2 greater, pushes 1; else pushes -1. Returns -1 on NaN.
 goto | 无条件跳转到指定标号处执行
 
-事实上，JVM还支持很多转移指令（if_icmpge,if_icmple,ifeq,ifne）,这也是实现>=,<=,==,!=所需要做的事情。  
+当前实现已经使用相关转移指令支持 `>=`、`<=`、`==`、`!=` 等比较。
 
 ## 2.4 方法调用和返回指令
 方法调用和返回指令：  
 
 指令 |说明
 ---|---
-invokevirtual | 用于调用对象的实例方法，根据对象的实际类型进行分派（虚方法分派）
-return |
+invokestatic | Lemon 方法均编译为当前生成类上的静态方法调用
+ireturn | 返回 `int` 或 JVM 表示下的 `bool`
+freturn | 返回 `float`
+dreturn | 返回 `double`
+areturn | 返回数组引用
+return | 从 `void` 方法返回

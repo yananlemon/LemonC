@@ -1,395 +1,101 @@
-# LemonC
-
-**LemonC is a teaching-oriented C-like compiler written in Java.**
-
-It compiles Lemon source code to real JVM `.class` files through lexical analysis, recursive descent parsing, semantic analysis, AST optimization, backpatching-based control-flow translation, Jasmin assembly, and bytecode generation.
-
-LemonC 是一个面向编译原理教学与实践的小型 C-like 编译器。它不是只停留在 AST 或三地址码展示层，而是把 `.lemon` 源程序真正编译成 JVM 字节码，并用 JVM 执行结果做端到端回归验证。
+<p align="center"><img src="docs/assets/lemonc.png" width="92" alt="LemonC"></p>
+<h1 align="center">LemonC</h1>
+<p align="center"><strong>A compiler that can compile itself.</strong><br>
+Follow a Lemon program from its syntax tree to a running stack frame in Lemon Studio.</p>
 
 <p align="center">
-  <img src="./docs/assets/lemonc-pipeline.png" alt="LemonC compiler pipeline" width="100%">
+  <a href="https://github.com/yananlemon/LemonC/releases">Releases</a> ·
+  <a href="#demo">Run a demo</a> ·
+  <a href="#bootstrap">Verify self-hosting</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
 </p>
-
-```text
-Java 8+ | Maven | JVM bytecode | 176 tests passing | 82 examples | MIT License
-```
-
-## Why LemonC
-
-| What you get | Why it matters |
-|---|---|
-| Complete compiler pipeline | Lexer, parser, semantic analyzer, optimizer, IR translator, bytecode generator |
-| Real JVM execution | Examples compile to `.class` and run on a standard JVM |
-| Classic compiler theory | Recursive descent parsing, Visitor-based semantic analysis, backpatching, stack-machine codegen |
-| Teaching-friendly visibility | CLI can dump tokens, AST, and JVM IR |
-| Regression confidence | 82 example programs are checked against real JVM stdout |
-| Small enough to read | A compact codebase for students who want to understand a whole compiler |
-
-## At A Glance
-
-The whole project is intentionally small enough to read, but complete enough to demonstrate a real compiler pipeline from source code to JVM execution.
-
-## 30-Second Demo
-
-Source: [examples/OptimizationTest.lemon](examples/OptimizationTest.lemon)
-
-```c
-class OptimizationTest {
-    void main() {
-        int a;
-        int b;
-        bool c;
-        a = (2 + 3) * 4;
-        b = (a * 1) + 0;
-        c = (1 < 2) && true;
-        if (c) {
-            printf("a=%d,b=%d\n", a, b);
-        } else {
-            printf("bad\n");
-        }
-        while (false) {
-            printf("dead\n");
-        }
-    }
-}
-```
-
-Compile, inspect, and run:
-
-```bash
-mvn clean package
-
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar \
-  examples/OptimizationTest.lemon --dump-tokens --dump-ast --dump-ir
-
-java OptimizationTest
-```
-
-Real JVM output:
-
-```text
-a=20,b=20
-```
-
-The same example also demonstrates constant folding, algebraic simplification, boolean folding, dead `while(false)` removal, and the CLI inspection pipeline.
-
-## What Lemon Supports
-
-| Category | Features |
-|---|---|
-| Types | `int`, `float`, `double`, `bool`, `void` |
-| Arrays | `int[]`, `float[]`, `double[]`, indexed access, indexed assignment, `.length` |
-| Arithmetic | `+`, `-`, `*`, `/`, `%`, unary `-` |
-| Numeric widening | `int -> float`, `int -> double`, `float -> double` |
-| Comparison | `>`, `<`, `>=`, `<=`, `==`, `!=` |
-| Boolean logic | `true`, `false`, `!`, `&&`, `||`, short-circuit control flow |
-| Control flow | `if/else`, `while`, `for`, `break`, `continue`, nested loops |
-| Methods | parameters, return values, `void` methods, recursive calls, expression calls |
-| Output | `printf`, `printLine`, `%d`, `%f`, `\n`, `\t` |
-| Optimization | constant folding, boolean folding, algebraic simplification, constant branch simplification |
-| Diagnostics | parse and semantic exceptions with source line context |
-
-For the complete feature list with source code and real outputs, read [docs/LEMONC_FEATURES.md](docs/LEMONC_FEATURES.md).
-
-## Compiler Architecture
-
-```mermaid
-flowchart TB
-    subgraph Frontend
-        L["site.ilemon.lexer<br/>DFA lexer"]
-        P["site.ilemon.parser<br/>recursive descent parser"]
-        S["site.ilemon.semantic<br/>symbol table and type checking"]
-    end
-
-    subgraph MiddleEnd
-        O["site.ilemon.optimizer<br/>AST optimizer"]
-    end
-
-    subgraph Backend
-        T["site.ilemon.codegen.TranslatorVisitor<br/>AST to JVM IR"]
-        B["site.ilemon.codegen.ByteCodeGenerator<br/>Jasmin IL writer"]
-        J["jasmin.Main<br/>IL to .class"]
-    end
-
-    L --> P --> S --> O --> T --> B --> J
-```
-
-| Module | Core classes | Responsibility |
-|---|---|---|
-| `site.ilemon.lexer` | `Lexer`, `Token`, `TokenKind` | Tokenize Lemon source code |
-| `site.ilemon.parser` | `Parser` | Build frontend AST with recursive descent parsing |
-| `site.ilemon.ast` | `Ast` | Define source-level expressions, statements, types, methods, and programs |
-| `site.ilemon.semantic` | `SemanticVisitor`, `MethodVarTable`, `Symbol` | Type checking, declaration checks, assignment checks, return checks |
-| `site.ilemon.optimizer` | `AstOptimizer` | Perform safe AST-level simplifications |
-| `site.ilemon.codegen` | `TranslatorVisitor`, `ByteCodeGenerator` | Translate AST to JVM IR and write Jasmin assembly |
-| `site.ilemon.codegen.ast` | `Ast`, `Label` | Define backend JVM instruction-level IR |
-| `site.ilemon.compiler` | `LemonC`, `AstPrinter`, `IrPrinter` | CLI entrypoint and teaching-friendly dumps |
-
-## Backpatching In Action
-
-LemonC uses classic backpatching for boolean expressions and flow-control statements. Boolean code generation maintains pending jump lists instead of eagerly materializing `0` or `1`.
-
-For:
-
-```c
-if (a < b || c < d && e < f) {
-    printf("yes\n");
-} else {
-    printf("no\n");
-}
-```
-
-The conceptual control-flow shape is:
-
-```mermaid
-flowchart LR
-    A["a < b"] -- true --> T["then branch"]
-    A -- false --> C["c < d"]
-    C -- false --> F["else branch"]
-    C -- true --> E["e < f"]
-    E -- true --> T
-    E -- false --> F
-```
-
-The implementation follows the textbook rules:
-
-```text
-E1 || E2:
-  backpatch(E1.falseList, E2.entry)
-  E.trueList  = merge(E1.trueList, E2.trueList)
-  E.falseList = E2.falseList
-
-E1 && E2:
-  backpatch(E1.trueList, E2.entry)
-  E.trueList  = E2.trueList
-  E.falseList = merge(E1.falseList, E2.falseList)
-```
-
-This makes the project useful for students studying syntax-directed translation and control-flow generation.
-
-## JVM Output Is Tested, Not Assumed
-
-Every root example under [examples](examples) is compiled and executed by [AllExamplesJvmTest.java](src/test/java/AllExamplesJvmTest.java):
 
 <p align="center">
-  <img src="./docs/assets/lemonc-test-loop.png" alt="LemonC end-to-end JVM regression loop" width="100%">
+  <a href="https://github.com/yananlemon/LemonC/actions/workflows/ci.yml"><img src="https://github.com/yananlemon/LemonC/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-1c7071" alt="Apache-2.0"></a>
 </p>
 
-Run the suite:
+![Lemon Studio showing syntax, control flow and a replay of recursive Fibonacci calls](docs/assets/studio.gif)
 
-```bash
-mvn test
+**Where does the first call to `fib(4)` return?** Open [Orbit.lemon](studio-native/Orbit.lemon) in the full Windows edition. Run it, then scrub the execution timeline. Watch the stack grow as `fib(3)` calls `fib(2)`, then shrink as each call returns. The last array element becomes `3`. The recording uses real Studio snapshots with time compressed. The desktop interface is in Chinese.
+
+<a id="demo"></a>
+
+## Run the same program two ways
+
+Lemon is a statically typed, C-like language. The Java compiler targets both the JVM and LemonVM. The self-hosted compiler targets LemonVM and runs on a small C++ host.
+
+### Windows x64 · no Java required
+
+[Build the CLI](native-vm/README.md) or, if available, unpack `LemonCLI-win64.zip` from [Releases](https://github.com/yananlemon/LemonC/releases) into `target/LemonCLI` in the repository. Keep `lemon.exe`, `front.lbc` and `back.lbc` together. Run from the repository root in PowerShell.
+
+```powershell
+.\target\LemonCLI\lemon.exe run .\studio-native\Orbit.lemon
 ```
 
-Current coverage:
+### From source · JDK and Maven
+
+```sh
+mvn package
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar studio-native/Orbit.lemon --run-vm
+```
+
+Expected output
 
 ```text
-Tests run: 176, Failures: 0, Errors: 0, Skipped: 0
-82 root examples verified by real JVM execution
+count=20, fib=3
 ```
 
-## More Real Examples
+For an interactive example, replace `Orbit.lemon` with [InputSort.lemon](studio-native/InputSort.lemon) and enter `5 9 3 7 1 4`. The first number sets the array length. The output is `1 3 4 7 9`.
 
-### Numeric Widening, for, break, continue, arrays
+## Read your first Lemon program
 
-Source: [examples/LanguageFeatureTest.lemon](examples/LanguageFeatureTest.lemon)
-
-```text
-sum=8
-neg=-8
-f=3.5,d=4.5
-call=3.0,7.0
-arr=2
-```
-
-### Nested loops
-
-Source: [examples/NestedLoops.lemon](examples/NestedLoops.lemon)
-
-```text
-  inner run i=1, j=1
-  inner break on 2
-outer continue skip 2
-  inner run i=3, j=1
-  inner break on 2
-```
-
-### Floating-point NaN comparison
-
-Source: [examples/NaNCompareTest.lemon](examples/NaNCompareTest.lemon)
-
-```text
-flt_lt=0
-flt_lte=0
-flt_gt=0
-flt_gte=0
-flt_eq=0
-flt_neq=1
-dbl_lt=0
-dbl_lte=0
-dbl_gt=0
-dbl_gte=0
-dbl_eq=0
-dbl_neq=1
-```
-
-### Recursive Fibonacci
-
-Source: [examples/Fib.lemon](examples/Fib.lemon)
-
-```text
-递归计算斐波那契数列，一年后总共有144对兔子
-循环计算斐波那契数列，一年后总共有144对兔子
-```
-
-## Quick Start
-
-Requirements:
-
-```text
-JDK 1.8+
-Maven 3.3+
-```
-
-Build directly. The Jasmin dependency is resolved from the project-local Maven repository under `jars/maven-repo`.
-
-```bash
-mvn clean package
-```
-
-Compile and run a Lemon program:
-
-```bash
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar examples/Fib.lemon
-java Fib
-```
-
-Inspect compiler stages:
-
-```bash
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar \
-  examples/ModTest.lemon --dump-tokens --dump-ast --dump-ir
-```
-
-## Lemon Language In One Page
-
-```c
-class Demo {
-    int fib(int n) {
-        int result;
-        if (n < 3) {
-            result = 1;
-        } else {
-            result = fib(n - 1) + fib(n - 2);
-        }
-        return result;
-    }
-
+```lemon
+class Squares {
     void main() {
-        int i;
-        int sum;
-        int arr[3];
-        sum = 0;
-
-        for (i = 0; i < 3; i = i + 1) {
-            arr[i] = i + 1;
-            sum = sum + arr[i];
-        }
-
-        if (sum == 6 && fib(6) == 8) {
-            printf("ok=%d\n", sum);
-        } else {
-            printf("bad\n");
+        int values[4];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = i * i;
+            printf("%d\n", values[i]);
         }
     }
 }
 ```
 
-## Grammar Snapshot
+Save as `Squares.lemon`. It prints 0, 1, 4 and 9 on separate lines. Move the print statement below the loop to see a scope diagnostic for `i`.
 
-```bnf
-<program>       ::= "class" <id> "{" <method>* "}"
-<method>        ::= <type> <id> "(" <params>? ")" "{" <varDecl>* <stmt>* "}"
-                  | "void" "main" "(" ")" "{" <varDecl>* <stmt>* "}"
-<params>        ::= <type> <id> ("," <type> <id>)*
-<varDecl>       ::= <type> <id> ";"
-                  | <type> <id> "[" <integer> "]" ";"
-<type>          ::= "int" | "float" | "double" | "bool" | "void"
-<stmt>          ::= <id> "=" <expr> ";"
-                  | <id> "[" <expr> "]" "=" <expr> ";"
-                  | <id> "(" <args>? ")" ";"
-                  | "if" "(" <expr> ")" <stmt> ("else" <stmt>)?
-                  | "while" "(" <expr> ")" <stmt>
-                  | "for" "(" <forInit> ";" <expr> ";" <forUpdate> ")" <stmt>
-                  | "break" ";"
-                  | "continue" ";"
-                  | "{" <stmt>* "}"
-                  | "return" <expr> ";"
-                  | "printf" "(" <string> ("," <expr>)* ")" ";"
-<expr>          ::= <andExpr> ("||" <andExpr>)*
-<andExpr>       ::= <relExpr> ("&&" <relExpr>)*
-<relExpr>       ::= <addExpr> ((">" | "<" | ">=" | "<=" | "==" | "!=") <addExpr>)*
-<addExpr>       ::= <term> (("+" | "-") <term>)*
-<term>          ::= <factor> (("*" | "/" | "%") <factor>)*
-<forInit>       ::= <id> "=" <expr>
-<forUpdate>     ::= <id> "=" <expr>
-```
-
-## Test Suite
-
-| Test class | Count | Purpose |
-|---|---:|---|
-| `AllExamplesJvmTest` | 1 | Compile every root example to `.class`, run JVM, compare stdout |
-| `AstOptimizerTest` | 5 | Verify AST optimization behavior |
-| `ByteCodeGeneratorTest` | 13 | Verify JVM bytecode and stack/local metadata |
-| `CompilerTest` | 69 | End-to-end compiler tests |
-| `ErrorTest` | 40 | Negative parse and semantic tests |
-| `LexerTest` | 18 | Lexer tests |
-| `ParserTest` | 18 | Parser tests |
-| `SemanticTest` | 1 | Semantic visitor smoke test |
-| `TranslatorVisitorTest` | 11 | JVM IR translation tests |
-
-## Repository Map
-
-```text
-src/main/java/site/ilemon
-  ast/              source-level AST
-  lexer/            tokenization
-  parser/           recursive descent parser
-  semantic/         symbol tables and type checking
-  optimizer/        AST optimization
-  codegen/          JVM IR and Jasmin generation
-  compiler/         CLI, AST printer, IR printer
-
-examples/           82 Lemon programs and output manifest
-docs/               feature guide and review notes
-tools/              native backend experiment, kept outside main source
-src/test/java/      automated compiler tests
-```
-
-## Current Language Boundaries
-
-LemonC intentionally keeps the language small:
-
-| Boundary | Status |
+| Explore | Start here |
 |---|---|
-| Identifier `_` | Not part of the current lexer definition |
-| Multi-line comments | Not part of the current language definition |
-| Block scope | Blocks do not introduce independent local scopes |
-| String variables | Strings are primarily `printf` literals |
-| Object model | Single-class teaching language, not full Java |
+| Records and shared fields | [Students.lemon](studio-native/Students.lemon) |
+| Runtime-sized matrices | [Matrix.lemon](studio-native/Matrix.lemon) |
+| Short-circuit jumps | [BackpatchDemo.lemon](examples/BackpatchDemo.lemon) · [Guide](docs/BACKPATCHING_CONTROL_FLOW.md) |
+| Recursive sorting | [RecursiveMergeSort.lemon](examples/RecursiveMergeSort.lemon) |
 
-## Roadmap
+<a id="bootstrap"></a>
 
-The codebase now has enough substance for a serious teaching compiler. The next milestones are:
+## How Lemon compiles itself
 
-1. Keep GitHub Actions green and show a real CI badge.
-2. Publish `v0.2.0` release with a ready-to-run jar.
-3. Add an English tutorial: "Build a JVM compiler from scratch with LemonC".
-4. Add visual snapshots of token, AST, and IR dumps.
-5. Add CFG/data-flow optimization as the next advanced chapter.
-6. Add GitHub topics: `compiler`, `compiler-design`, `jvm`, `bytecode`, `parser`, `semantic-analysis`, `backpatching`, `teaching`.
+Read the [lexer](studio-native/Lexer.lemon), [parser](studio-native/Parser.lemon) and [semantic checker](studio-native/Semantic.lemon) individually. The complete [front end](studio-native/GenerateIR.lemon) emits IR. The [back end](studio-native/EmitLbc.lemon) turns that IR into LemonVM bytecode.
 
-## License
+```powershell
+mvn package
+.\studio-native\verify-toolchain.ps1
+```
 
-LemonC is released under the [MIT License](LICENSE).
+Java seeds the first compiler. The script recompiles both Lemon components twice, compares their SHA-256 hashes across generations and runs Fibonacci. The [C++ VM](native-vm/main.cpp) executes the resulting bytecode. The compiler does not emit standalone machine code.
+
+## Choose an edition
+
+| Edition | Best for |
+|---|---|
+| [Lemon Studio](studio-native/README.md) | Windows desktop. Use the full edition for AST, control flow, IR, JVM comparison and execution replay. |
+| [Studio Native / CLI](native-vm/README.md) | Run trusted Lemon programs on Windows x64 without Java. The native edition omits Java-backed analysis. |
+| [Java CLI](docs/LEMONC_FEATURES.md) | Compare JVM and LemonVM output or inspect IR with `--dump-ir` and `--dump-cfg`. |
+
+Programs are single-file. File access depends on the host. The VM does not isolate untrusted programs. See the [language specification](docs/LEMON_LANGUAGE_SPEC.md) and [capability review](docs/LEMON_CAPABILITIES.md) in Chinese.
+
+## Contribute
+
+Run `mvn test`. A useful first contribution is a small program that exposes a discrepancy between backends. Include the source, command, expected result, actual output and OS in an [issue](https://github.com/yananlemon/LemonC/issues).
+
+[Documentation](docs/DOCUMENTATION_INDEX.md) · [Architecture](docs/ARCHITECTURE.md) · [Apache License 2.0](LICENSE)

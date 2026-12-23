@@ -1,7 +1,7 @@
 package site.ilemon.ast;
 
 import site.ilemon.codegen.ast.Label;
-import site.ilemon.list.DoublyLinkedList;
+import site.ilemon.source.SourceSpan;
 import site.ilemon.visitor.ISemanticVisitor;
 
 import java.util.ArrayList;
@@ -10,20 +10,38 @@ import java.util.ArrayList;
  * Created by andy on 2019/7/31.
  */
 public class Ast {
+    public static abstract class Node {
+        private SourceSpan sourceSpan = SourceSpan.UNKNOWN;
+
+        public final SourceSpan getSourceSpan() {
+            return sourceSpan;
+        }
+
+        public final void setSourceSpan(SourceSpan sourceSpan) {
+            this.sourceSpan = sourceSpan == null ? SourceSpan.UNKNOWN : sourceSpan;
+        }
+
+        public final int getLineNum() {
+            return sourceSpan.getStartLine();
+        }
+
+        public final void setLineNum(int lineNum) {
+            this.sourceSpan = SourceSpan.line(lineNum);
+        }
+    }
 
     /**
      * Program
      */
     public static class Program{
-        public static abstract class T{
+        public static abstract class Base extends Node {
             public abstract void accept(ISemanticVisitor v);
         }
-        public static class ProgramSingle extends T{
-            private MainClass.T mainClass;
-            public MainClass.T getMainClass() { return this.mainClass; }
-            public void setMainClass(MainClass.T mainClass) { this.mainClass = mainClass; }
+        public static class ProgramSingle extends Base{
+            private final MainClass.Base mainClass;
+            public MainClass.Base getMainClass() { return this.mainClass; }
 
-            public ProgramSingle(MainClass.T mainClass) {
+            public ProgramSingle(MainClass.Base mainClass) {
                 this.mainClass = mainClass;
             }
 
@@ -38,23 +56,17 @@ public class Ast {
      * MainClass
      */
     public static class MainClass{
-        public static abstract class T{
+        public static abstract class Base extends Node {
             public abstract void accept(ISemanticVisitor v);
         }
-        public static class MainClassSingle extends T {
-            private String classId;
+        public static class MainClassSingle extends Base {
+            private final String classId;
             public String getClassId() { return this.classId; }
-            public void setClassId(String classId) { this.classId = classId; }
-            private ArrayList<Ast.Declare.T> fields;
-            public ArrayList<Ast.Declare.T> getFields() { return this.fields; }
-            public void setFields(ArrayList<Ast.Declare.T> fields) { this.fields = fields; }
-            private ArrayList<Ast.Method.T> methods;
-            public ArrayList<Ast.Method.T> getMethods() { return this.methods; }
-            public void setMethods(ArrayList<Ast.Method.T> methods) { this.methods = methods; }
+            private final ArrayList<Ast.Method.Base> methods;
+            public ArrayList<Ast.Method.Base> getMethods() { return this.methods; }
 
-            public MainClassSingle(String classId, ArrayList<Declare.T> fields, ArrayList<Ast.Method.T> methods) {
+            public MainClassSingle(String classId, ArrayList<Ast.Method.Base> methods) {
                 this.classId = classId;
-                this.fields = null;
                 this.methods = methods;
             }
 
@@ -69,40 +81,30 @@ public class Ast {
      * Stmt
      */
     public static class Stmt{
-        public static abstract class T{
-            private DoublyLinkedList<Label> breakList = new DoublyLinkedList<>();
-            public DoublyLinkedList<Label> getBreakList() { return this.breakList; }
-            private DoublyLinkedList<Label> continueList = new DoublyLinkedList<>();
-            public DoublyLinkedList<Label> getContinueList() { return this.continueList; }
-            private int lineNum;
-            public int getLineNum() { return this.lineNum; }
-            public void setLineNum(int lineNum) { this.lineNum = lineNum; }
+        public static abstract class Base extends Node {
+            // breakList and continueList removed
             public abstract void accept(ISemanticVisitor v);
         }
 
-        public static class Break extends T {
+        public static class Break extends Base {
             public Break(int lineNum) { this.setLineNum(lineNum); }
             @Override
             public void accept(ISemanticVisitor v) { v.visit(this); }
         }
 
-        public static class Continue extends T {
+        public static class Continue extends Base {
             public Continue(int lineNum) { this.setLineNum(lineNum); }
             @Override
             public void accept(ISemanticVisitor v) { v.visit(this); }
         }
-        public static class Assign extends T {
-            private Ast.Expr.Id id;
+        public static class Assign extends Base {
+            private final Ast.Expr.Id id;
             public Ast.Expr.Id getId() { return this.id; }
-            public void setId(Ast.Expr.Id id) { this.id = id; }
-            private Expr.T expr;
-            public Expr.T getExpr() { return this.expr; }
-            public void setExpr(Expr.T expr) { this.expr = expr; }
-            //private Type.T type;
-            public Assign(Ast.Expr.Id id, Expr.T exp, int lineNum) {
+            private final Expr.Base expr;
+            public Expr.Base getExpr() { return this.expr; }
+            public Assign(Ast.Expr.Id id, Expr.Base exp, int lineNum) {
                 this.id = id;
                 this.expr = exp;
-                //this.type = type;
                 this.setLineNum(lineNum);
             }
 
@@ -112,12 +114,35 @@ public class Ast {
             }
         }
 
-        public static class Block extends T{
-            private ArrayList<T> stmts;
-            public ArrayList<T> getStmts() { return this.stmts; }
-            public void setStmts(ArrayList<T> stmts) { this.stmts = stmts; }
+        public static class VarDecl extends Base {
+            private final Ast.Declare.DeclareSingle declaration;
+            private final Ast.Expr.Base initializer;
 
-            public Block(ArrayList<T> stmts,int lineNum) {
+            public Ast.Declare.DeclareSingle getDeclaration() { return this.declaration; }
+            public Ast.Expr.Base getInitializer() { return this.initializer; }
+
+            public final Ast.Expr.Base length;
+            public VarDecl(Ast.Declare.DeclareSingle declaration, Ast.Expr.Base initializer) {
+                this(declaration, initializer, null);
+            }
+            public VarDecl(Ast.Declare.DeclareSingle declaration, Ast.Expr.Base initializer, Ast.Expr.Base length) {
+                this.length = length;
+                this.declaration = declaration;
+                this.initializer = initializer;
+                this.setLineNum(declaration.getLineNum());
+            }
+
+            @Override
+            public void accept(ISemanticVisitor v) {
+                v.visit(this);
+            }
+        }
+
+        public static class Block extends Base{
+            private final ArrayList<Base> stmts;
+            public ArrayList<Base> getStmts() { return this.stmts; }
+
+            public Block(ArrayList<Base> stmts,int lineNum) {
                 this.stmts = stmts;
                 this.setLineNum(lineNum);
             }
@@ -128,23 +153,16 @@ public class Ast {
             }
         }
 
-        public static class Call extends T {
-            /**方法返回类型**/
-            private Ast.Type.T returnType;
-            public Ast.Type.T getReturnType() { return this.returnType; }
-            public void setReturnType(Ast.Type.T returnType) { this.returnType = returnType; }
-
+        public static class Call extends Base {
             /**方法名称**/
-            private String name;
+            private final String name;
             public String getName() { return this.name; }
-            public void setName(String name) { this.name = name; }
 
             /**方法参数**/
-            private ArrayList<Expr.T> inputParams;
-            public ArrayList<Expr.T> getInputParams() { return this.inputParams; }
-            public void setInputParams(ArrayList<Expr.T> inputParams) { this.inputParams = inputParams; }
+            private final ArrayList<Expr.Base> inputParams;
+            public ArrayList<Expr.Base> getInputParams() { return this.inputParams; }
 
-            public Call(String name, ArrayList<Expr.T> inputParams,int lineNumber) {
+            public Call(String name, ArrayList<Expr.Base> inputParams,int lineNumber) {
                 this.name = name;
                 this.inputParams = inputParams;
                 this.setLineNum(lineNumber);
@@ -156,18 +174,15 @@ public class Ast {
             }
         }
 
-        public static class If extends T{
-            private Expr.T condition;
-            public Expr.T getCondition() { return this.condition; }
-            public void setCondition(Expr.T condition) { this.condition = condition; }
-            private T thenStmt;
-            private T elseStmt;
-            public T getThenStmt() { return this.thenStmt; }
-            public void setThenStmt(T thenStmt) { this.thenStmt = thenStmt; }
-            public T getElseStmt() { return this.elseStmt; }
-            public void setElseStmt(T elseStmt) { this.elseStmt = elseStmt; }
+        public static class If extends Base{
+            private final Expr.Base condition;
+            public Expr.Base getCondition() { return this.condition; }
+            private final Base thenStmt;
+            private final Base elseStmt;
+            public Base getThenStmt() { return this.thenStmt; }
+            public Base getElseStmt() { return this.elseStmt; }
 
-            public If(Expr.T condition,T thenStmt,T elseStmt,int lineNum) {
+            public If(Expr.Base condition,Base thenStmt,Base elseStmt,int lineNum) {
                 this.condition = condition;
                 this.thenStmt = thenStmt;
                 this.elseStmt = elseStmt;
@@ -180,15 +195,13 @@ public class Ast {
             }
         }
 
-        public static class Printf extends T {
-            private String format;
+        public static class Printf extends Base {
+            private final String format;
             public String getFormat() { return this.format; }
-            public void setFormat(String format) { this.format = format; }
-            private ArrayList<Ast.Expr.T> exprs;
-            public ArrayList<Ast.Expr.T> getExprs() { return this.exprs; }
-            public void setExprs(ArrayList<Ast.Expr.T> exprs) { this.exprs = exprs; }
+            private final ArrayList<Ast.Expr.Base> exprs;
+            public ArrayList<Ast.Expr.Base> getExprs() { return this.exprs; }
 
-            public Printf(String format,ArrayList<Ast.Expr.T> exprs, int lineNum) {
+            public Printf(String format,ArrayList<Ast.Expr.Base> exprs, int lineNum) {
                 this.format = format;
                 this.exprs = exprs;
                 this.setLineNum(lineNum);
@@ -200,12 +213,11 @@ public class Ast {
             }
         }
 
-        public static class Return extends T {
-            private Ast.Expr.T expr;
-            public Ast.Expr.T getExpr() { return this.expr; }
-            public void setExpr(Ast.Expr.T expr) { this.expr = expr; }
+        public static class Return extends Base {
+            private final Ast.Expr.Base expr;
+            public Ast.Expr.Base getExpr() { return this.expr; }
 
-            public Return(Expr.T expr, int lineNum) {
+            public Return(Expr.Base expr, int lineNum) {
                 this.expr = expr;
                 this.setLineNum(lineNum);
             }
@@ -216,15 +228,13 @@ public class Ast {
             }
         }
 
-        public static class While extends T {
-            private Ast.Expr.T condition;
-            public Ast.Expr.T getCondition() { return this.condition; }
-            public void setCondition(Ast.Expr.T condition) { this.condition = condition; }
-            private Ast.Stmt.T body;
-            public Ast.Stmt.T getBody() { return this.body; }
-            public void setBody(Ast.Stmt.T body) { this.body = body; }
+        public static class While extends Base {
+            private final Ast.Expr.Base condition;
+            public Ast.Expr.Base getCondition() { return this.condition; }
+            private final Ast.Stmt.Base body;
+            public Ast.Stmt.Base getBody() { return this.body; }
 
-            public While(Ast.Expr.T condition, Ast.Stmt.T body, int lineNum)
+            public While(Ast.Expr.Base condition, Ast.Stmt.Base body, int lineNum)
             {
                 this.condition = condition;
                 this.body = body;
@@ -237,18 +247,18 @@ public class Ast {
             }
         }
 
-        public static class For extends T {
-            private Ast.Stmt.T init;
-            public Ast.Stmt.T getInit() { return this.init; }
-            private Ast.Expr.T condition;
-            public Ast.Expr.T getCondition() { return this.condition; }
-            private Ast.Stmt.T update;
-            public Ast.Stmt.T getUpdate() { return this.update; }
-            private Ast.Stmt.T body;
-            public Ast.Stmt.T getBody() { return this.body; }
+        public static class For extends Base {
+            private final Ast.Stmt.Base init;
+            public Ast.Stmt.Base getInit() { return this.init; }
+            private final Ast.Expr.Base condition;
+            public Ast.Expr.Base getCondition() { return this.condition; }
+            private final Ast.Stmt.Base update;
+            public Ast.Stmt.Base getUpdate() { return this.update; }
+            private final Ast.Stmt.Base body;
+            public Ast.Stmt.Base getBody() { return this.body; }
 
-            public For(Ast.Stmt.T init, Ast.Expr.T condition, Ast.Stmt.T update,
-                       Ast.Stmt.T body, int lineNum) {
+            public For(Ast.Stmt.Base init, Ast.Expr.Base condition, Ast.Stmt.Base update,
+                       Ast.Stmt.Base body, int lineNum) {
                 this.init = init;
                 this.condition = condition;
                 this.update = update;
@@ -262,7 +272,7 @@ public class Ast {
             }
         }
 
-        public static class PrintLine extends T {
+        public static class PrintLine extends Base {
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
@@ -270,21 +280,14 @@ public class Ast {
         }
 
         // 数组赋值语句: arr[index] = expr;
-        public static class ArrayAssign extends T {
-            private String arrayName;
+        public static class ArrayAssign extends Base {
+            private final String arrayName;
             public String getArrayName() { return this.arrayName; }
-            public void setArrayName(String arrayName) { this.arrayName = arrayName; }
-            private Expr.T index;
-            public Expr.T getIndex() { return this.index; }
-            public void setIndex(Expr.T index) { this.index = index; }
-            private Expr.T expr;
-            public Expr.T getExpr() { return this.expr; }
-            public void setExpr(Expr.T expr) { this.expr = expr; }
-            private Type.T elementType;
-            public Type.T getElementType() { return this.elementType; }
-            public void setElementType(Type.T elementType) { this.elementType = elementType; }
-
-            public ArrayAssign(String arrayName, Expr.T index, Expr.T expr, int lineNum) {
+            private final Expr.Base index;
+            public Expr.Base getIndex() { return this.index; }
+            private final Expr.Base expr;
+            public Expr.Base getExpr() { return this.expr; }
+            public ArrayAssign(String arrayName, Expr.Base index, Expr.Base expr, int lineNum) {
                 this.arrayName = arrayName;
                 this.index = index;
                 this.expr = expr;
@@ -302,21 +305,16 @@ public class Ast {
      * Declare
      */
     public static class Declare{
-        public static abstract class T{
-            private int lineNum;
-            public int getLineNum() { return this.lineNum; }
-            public void setLineNum(int lineNum) { this.lineNum = lineNum; }
+        public static abstract class Base extends Node {
             public abstract void accept(ISemanticVisitor v);
         }
-        public static class DeclareSingle extends T {
-            private Type.T type;
-            public Type.T getType() { return this.type; }
-            public void setType(Type.T type) { this.type = type; }
-            private String id;
+        public static class DeclareSingle extends Base {
+            private final Type.Base type;
+            public Type.Base getType() { return this.type; }
+            private final String id;
             public String getId() { return this.id; }
-            public void setId(String id) { this.id = id; }
 
-            public DeclareSingle(Type.T type, String id,int lineNum) {
+            public DeclareSingle(Type.Base type, String id,int lineNum) {
                 this.type = type;
                 this.id = id;
                 this.setLineNum(lineNum);
@@ -337,15 +335,15 @@ public class Ast {
          * 类型枚举，用于类型安全的比较（替代 toString().equals() 方式）
          */
         public enum TypeKind {
-            INT, FLOAT, DOUBLE, BOOL, STRING, VOID,
-            INT_ARRAY, FLOAT_ARRAY, DOUBLE_ARRAY, BOOL_ARRAY
+            ENUM, ENUM_ARRAY, CHAR, CHAR_ARRAY, INT, FLOAT, DOUBLE, BOOL, STRING, VOID,
+            INT_ARRAY, FLOAT_ARRAY, DOUBLE_ARRAY, STRING_ARRAY, BOOL_ARRAY
         }
 
-        public static abstract class T{
+        public static abstract class Base extends Node {
             public abstract void accept(ISemanticVisitor v);
             public abstract TypeKind getKind();
         }
-        public static class Void extends T {
+        public static class Void extends Base {
             @Override
             public TypeKind getKind() { return TypeKind.VOID; }
             @Override
@@ -358,7 +356,28 @@ public class Ast {
                 v.visit(this);
             }
         }
-        public static class Int extends T {
+        public static final class EnumType extends Int {
+            public final String name;
+            public EnumType(String name) { this.name = name; }
+            @Override public TypeKind getKind() { return TypeKind.ENUM; }
+            @Override public String toString() { return "@" + name; }
+        }
+        public static final class EnumArray extends IntArray {
+            public final String name;
+            public EnumArray(String name, int size) { super(size); this.name = name; }
+            @Override public TypeKind getKind() { return TypeKind.ENUM_ARRAY; }
+            @Override public String toString() { return "@" + name + "[]"; }
+        }
+        public static class Char extends Int {
+            @Override public TypeKind getKind() { return TypeKind.CHAR; }
+            @Override public String toString() { return "@char"; }
+        }
+        public static class CharArray extends IntArray {
+            public CharArray(int size) { super(size); }
+            @Override public TypeKind getKind() { return TypeKind.CHAR_ARRAY; }
+            @Override public String toString() { return "@char[]"; }
+        }
+        public static class Int extends Base {
             @Override
             public TypeKind getKind() { return TypeKind.INT; }
             @Override
@@ -372,7 +391,7 @@ public class Ast {
             }
         }
 
-        public static class Float extends T {
+        public static class Float extends Base {
             @Override
             public TypeKind getKind() { return TypeKind.FLOAT; }
             @Override
@@ -386,7 +405,7 @@ public class Ast {
             }
         }
 
-        public static class Double extends T {
+        public static class Double extends Base {
             @Override
             public TypeKind getKind() { return TypeKind.DOUBLE; }
             @Override
@@ -400,7 +419,7 @@ public class Ast {
             }
         }
 
-        public static class Str extends T {
+        public static class Str extends Base {
             @Override
             public TypeKind getKind() { return TypeKind.STRING; }
             @Override
@@ -414,7 +433,7 @@ public class Ast {
             }
         }
 
-        public static class Bool extends T {
+        public static class Bool extends Base {
             @Override
             public TypeKind getKind() { return TypeKind.BOOL; }
             @Override
@@ -429,10 +448,9 @@ public class Ast {
         }
 
         // 数组类型
-        public static class IntArray extends T {
-            private int size;
+        public static class IntArray extends Base {
+            private final int size;
             public int getSize() { return this.size; }
-            public void setSize(int size) { this.size = size; }
             public IntArray() { this.size = -1; }
             public IntArray(int size) { this.size = size; }
             @Override
@@ -443,10 +461,9 @@ public class Ast {
             public void accept(ISemanticVisitor v) { v.visit(this); }
         }
 
-        public static class FloatArray extends T {
-            private int size;
+        public static class FloatArray extends Base {
+            private final int size;
             public int getSize() { return this.size; }
-            public void setSize(int size) { this.size = size; }
             public FloatArray() { this.size = -1; }
             public FloatArray(int size) { this.size = size; }
             @Override
@@ -457,10 +474,9 @@ public class Ast {
             public void accept(ISemanticVisitor v) { v.visit(this); }
         }
 
-        public static class DoubleArray extends T {
-            private int size;
+        public static class DoubleArray extends Base {
+            private final int size;
             public int getSize() { return this.size; }
-            public void setSize(int size) { this.size = size; }
             public DoubleArray() { this.size = -1; }
             public DoubleArray(int size) { this.size = size; }
             @Override
@@ -471,10 +487,21 @@ public class Ast {
             public void accept(ISemanticVisitor v) { v.visit(this); }
         }
 
-        public static class BoolArray extends T {
-            private int size;
+        public static class StringArray extends Base {
+            private final int size;
             public int getSize() { return this.size; }
-            public void setSize(int size) { this.size = size; }
+            public StringArray() { this.size = -1; }
+            public StringArray(int size) { this.size = size; }
+            @Override
+            public TypeKind getKind() { return TypeKind.STRING_ARRAY; }
+            @Override
+            public String toString() { return "@String[]"; }
+            @Override
+            public void accept(ISemanticVisitor v) { v.visit(this); }
+        }
+        public static class BoolArray extends Base {
+            private final int size;
+            public int getSize() { return this.size; }
             public BoolArray() { this.size = -1; }
             public BoolArray(int size) { this.size = size; }
             @Override
@@ -491,109 +518,68 @@ public class Ast {
      * Expression
      */
     public static class Expr {
-        public static abstract class T {
-            private int lineNum;
-            public int getLineNum() { return this.lineNum; }
-            public void setLineNum(int lineNum) { this.lineNum = lineNum; }
+        public static abstract class Base extends Node {
 
             public abstract void accept(ISemanticVisitor v);
         }
 
+        public static abstract class BinaryExpr extends Base {
+            private final Ast.Expr.Base left;
+            private final Ast.Expr.Base right;
+            public Ast.Expr.Base getLeft() { return this.left; }
+            public Ast.Expr.Base getRight() { return this.right; }
+            public BinaryExpr(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                this.left = left;
+                this.right = right;
+                this.setLineNum(lineNum);
+            }
+        }
+
         /** 四则运算表达式 **/
-        public static class Add extends T{
-            private Ast.Expr.T left;
-            private Ast.Expr.T right;
-            public Ast.Expr.T getLeft() { return this.left; }
-            public void setLeft(Ast.Expr.T left) { this.left = left; }
-            public Ast.Expr.T getRight() { return this.right; }
-            public void setRight(Ast.Expr.T right) { this.right = right; }
-
-            public Add(Ast.Expr.T left, Ast.Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class Add extends BinaryExpr {
+            public Add(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
             }
         }
 
-        public static class Sub extends T{
-            private Ast.Expr.T left;
-            private Ast.Expr.T right;
-            public Ast.Expr.T getLeft() { return this.left; }
-            public void setLeft(Ast.Expr.T left) { this.left = left; }
-            public Ast.Expr.T getRight() { return this.right; }
-            public void setRight(Ast.Expr.T right) { this.right = right; }
-
-            public Sub(Ast.Expr.T left, Ast.Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class Sub extends BinaryExpr {
+            public Sub(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
             }
         }
 
-        public static class Mul extends T{
-            private Expr.T left;
-            private Expr.T right;
-            public Expr.T getLeft() { return this.left; }
-            public void setLeft(Expr.T left) { this.left = left; }
-            public Expr.T getRight() { return this.right; }
-            public void setRight(Expr.T right) { this.right = right; }
-
-            public Mul(Expr.T left, Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class Mul extends BinaryExpr {
+            public Mul(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
             }
         }
 
-        public static class Div extends T{
-            private Expr.T left;
-            private Expr.T right;
-            public Expr.T getLeft() { return this.left; }
-            public void setLeft(Expr.T left) { this.left = left; }
-            public Expr.T getRight() { return this.right; }
-            public void setRight(Expr.T right) { this.right = right; }
-
-            public Div(Expr.T left, Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class Div extends BinaryExpr {
+            public Div(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
             }
         }
 
-        public static class Mod extends T{
-            private Expr.T left;
-            private Expr.T right;
-            public Expr.T getLeft() { return this.left; }
-            public void setLeft(Expr.T left) { this.left = left; }
-            public Expr.T getRight() { return this.right; }
-            public void setRight(Expr.T right) { this.right = right; }
-
-            public Mod(Expr.T left, Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class Mod extends BinaryExpr {
+            public Mod(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
@@ -601,52 +587,37 @@ public class Ast {
         }
 
         /** 逻辑运算表达式 **/
-        public static class And extends T{
-            private Expr.T left;
-            private Expr.T right;
-            public Expr.T getLeft() { return this.left; }
-            public void setLeft(Expr.T left) { this.left = left; }
-            public Expr.T getRight() { return this.right; }
-            public void setRight(Expr.T right) { this.right = right; }
-            public And(Expr.T left, Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class And extends BinaryExpr {
+            public And(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
             }
         }
 
-        public static class Or extends T{
-            private Expr.T left;
-            private Expr.T right;
-            public Expr.T getLeft() { return this.left; }
-            public void setLeft(Expr.T left) { this.left = left; }
-            public Expr.T getRight() { return this.right; }
-            public void setRight(Expr.T right) { this.right = right; }
-
-            public Or(Expr.T left, Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class Or extends BinaryExpr {
+            public Or(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
             }
         }
 
-        public static class Not extends T{
-            private Expr.T expr;
-            public Expr.T getExpr() { return this.expr; }
-            public void setExpr(Expr.T expr) { this.expr = expr; }
+        public static class Not extends Base{
+            private final Expr.Base expr;
+            public Expr.Base getExpr() { return this.expr; }
 
-            public Not(Expr.T expr) {
+            public Not(Expr.Base expr) {
+                this(expr, expr == null ? 0 : expr.getLineNum());
+            }
+
+            public Not(Expr.Base expr, int lineNum) {
                 this.expr = expr;
+                this.setLineNum(lineNum);
             }
 
             @Override
@@ -655,33 +626,32 @@ public class Ast {
             }
         }
 
-        public static class Call extends T{
-            /**方法返回类型**/
-            private Ast.Type.T returnType;
-            public Ast.Type.T getReturnType() { return this.returnType; }
-            public void setReturnType(Ast.Type.T returnType) { this.returnType = returnType; }
+        public static class UnaryMinus extends Base{
+            private final Expr.Base expr;
+            public Expr.Base getExpr() { return this.expr; }
+            public UnaryMinus(Expr.Base expr, int lineNumber) {
+                this.expr = expr;
+                this.setLineNum(lineNumber);
+            }
+            @Override
+            public void accept(ISemanticVisitor v) {
+                v.visit(this);
+            }
+        }
 
+        public static class Call extends Base{
             /**方法名称**/
-            private String name;
+            private final String name;
             public String getName() { return this.name; }
-            public void setName(String name) { this.name = name; }
 
             /**方法参数**/
-            private ArrayList<Expr.T> inputParams;
-            public ArrayList<Expr.T> getInputParams() { return this.inputParams; }
-            public void setInputParams(ArrayList<Expr.T> inputParams) { this.inputParams = inputParams; }
+            private final ArrayList<Expr.Base> inputParams;
+            public ArrayList<Expr.Base> getInputParams() { return this.inputParams; }
 
-            public Call(String name, ArrayList<Expr.T> inputParams,int lineNumber) {
+            public Call(String name, ArrayList<Expr.Base> inputParams,int lineNumber) {
                 this.name = name;
                 this.inputParams = inputParams;
                 this.setLineNum(lineNumber);
-            }
-
-            public Call(String name, ArrayList<Expr.T> inputParams,int lineNumber,Ast.Type.T rt) {
-                this.name = name;
-                this.inputParams = inputParams;
-                this.setLineNum(lineNumber);
-                this.returnType = rt;
             }
 
             @Override
@@ -692,20 +662,10 @@ public class Ast {
 
         /** 比较运算表达式 **/
         // >
-        public static class GT extends T{
-            private Ast.Expr.T left;
-            private Ast.Expr.T right;
-            public Ast.Expr.T getLeft() { return this.left; }
-            public void setLeft(Ast.Expr.T left) { this.left = left; }
-            public Ast.Expr.T getRight() { return this.right; }
-            public void setRight(Ast.Expr.T right) { this.right = right; }
-
-            public GT(Ast.Expr.T left, Ast.Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class GT extends BinaryExpr {
+            public GT(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
@@ -713,20 +673,10 @@ public class Ast {
         }
 
         // <
-        public static class LT extends T{
-            private Ast.Expr.T left;
-            private Ast.Expr.T right;
-            public Ast.Expr.T getLeft() { return this.left; }
-            public void setLeft(Ast.Expr.T left) { this.left = left; }
-            public Ast.Expr.T getRight() { return this.right; }
-            public void setRight(Ast.Expr.T right) { this.right = right; }
-
-            public LT(Ast.Expr.T left, Ast.Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class LT extends BinaryExpr {
+            public LT(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
@@ -734,20 +684,10 @@ public class Ast {
         }
 
         // >=
-        public static class GTE extends T{
-            private Ast.Expr.T left;
-            private Ast.Expr.T right;
-            public Ast.Expr.T getLeft() { return this.left; }
-            public void setLeft(Ast.Expr.T left) { this.left = left; }
-            public Ast.Expr.T getRight() { return this.right; }
-            public void setRight(Ast.Expr.T right) { this.right = right; }
-
-            public GTE(Ast.Expr.T left, Ast.Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class GTE extends BinaryExpr {
+            public GTE(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
@@ -755,20 +695,10 @@ public class Ast {
         }
 
         // <=
-        public static class LTE extends T{
-            private Ast.Expr.T left;
-            private Ast.Expr.T right;
-            public Ast.Expr.T getLeft() { return this.left; }
-            public void setLeft(Ast.Expr.T left) { this.left = left; }
-            public Ast.Expr.T getRight() { return this.right; }
-            public void setRight(Ast.Expr.T right) { this.right = right; }
-
-            public LTE(Ast.Expr.T left, Ast.Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class LTE extends BinaryExpr {
+            public LTE(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
@@ -776,20 +706,10 @@ public class Ast {
         }
 
         // ==
-        public static class EQ extends T{
-            private Ast.Expr.T left;
-            private Ast.Expr.T right;
-            public Ast.Expr.T getLeft() { return this.left; }
-            public void setLeft(Ast.Expr.T left) { this.left = left; }
-            public Ast.Expr.T getRight() { return this.right; }
-            public void setRight(Ast.Expr.T right) { this.right = right; }
-
-            public EQ(Ast.Expr.T left, Ast.Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
-                this.setLineNum(lineNum);
+        public static class EQ extends BinaryExpr {
+            public EQ(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
             }
-
             @Override
             public void accept(ISemanticVisitor v) {
                 v.visit(this);
@@ -797,47 +717,93 @@ public class Ast {
         }
 
         // !=
-        public static class NEQ extends T{
-            private Ast.Expr.T left;
-            private Ast.Expr.T right;
-            public Ast.Expr.T getLeft() { return this.left; }
-            public void setLeft(Ast.Expr.T left) { this.left = left; }
-            public Ast.Expr.T getRight() { return this.right; }
-            public void setRight(Ast.Expr.T right) { this.right = right; }
+        public static class NEQ extends BinaryExpr {
+            public NEQ(Ast.Expr.Base left, Ast.Expr.Base right, int lineNum) {
+                super(left, right, lineNum);
+            }
+            @Override
+            public void accept(ISemanticVisitor v) {
+                v.visit(this);
+            }
+        }
 
-            public NEQ(Ast.Expr.T left, Ast.Expr.T right,int lineNum) {
-                this.setLeft(left);
-                this.setRight(right);
+        public static class CharLiteral extends IntLiteral {
+            public CharLiteral(char value, int line) { super((int)value, line); }
+        }
+        public static final class EnumLiteral extends IntLiteral {
+            public final String enumName;
+            public final String member;
+            public EnumLiteral(String name, String member, int ordinal, int line) {
+                super(ordinal, line);
+                this.enumName = name;
+                this.member = member;
+            }
+        }
+
+        public static class IntLiteral extends Base {
+            private final Integer value;
+            private String rawValue;
+            public Integer getValue() { return this.value; }
+            public String getRawValue() { return this.rawValue != null ? this.rawValue : String.valueOf(value); }
+
+            public IntLiteral(Integer value, int lineNum) {
+                this.value = value;
+                this.rawValue = String.valueOf(value);
                 this.setLineNum(lineNum);
             }
 
-            @Override
-            public void accept(ISemanticVisitor v) {
-                v.visit(this);
+            public IntLiteral(String rawValue, int lineNum) {
+                this.rawValue = rawValue;
+                this.value = site.ilemon.lexer.IntegerLiterals.parse(rawValue);
+                this.setLineNum(lineNum);
             }
+            @Override
+            public void accept(ISemanticVisitor v) { v.visit(this); }
         }
 
-        public static class Number extends T{
-            private Ast.Type.T type;
-            public Ast.Type.T getType() { return this.type; }
-            public void setType(Ast.Type.T type) { this.type = type; }
-            private Object value;
-            public Object getValue() { return this.value; }
-            public void setValue(Object value) { this.value = value; }
+        public static class FloatLiteral extends Base {
+            private final Float value;
+            private String rawValue;
+            public Float getValue() { return this.value; }
+            public String getRawValue() { return this.rawValue != null ? this.rawValue : String.valueOf(value); }
 
-            public Number(Ast.Type.T t, Object o,int lineNumber) {
-                this.type = t;
-                this.value = o;
-                this.setLineNum(lineNumber);
+            public FloatLiteral(Float value, int lineNum) {
+                this.value = value;
+                this.rawValue = String.valueOf(value);
+                this.setLineNum(lineNum);
             }
 
+            public FloatLiteral(String rawValue, int lineNum) {
+                this.rawValue = rawValue;
+                this.value = Float.parseFloat(rawValue);
+                this.setLineNum(lineNum);
+            }
             @Override
-            public void accept(ISemanticVisitor v) {
-                v.visit(this);
-            }
+            public void accept(ISemanticVisitor v) { v.visit(this); }
         }
 
-        public static class True extends T{
+        public static class DoubleLiteral extends Base {
+            private final Double value;
+            private String rawValue;
+            public Double getValue() { return this.value; }
+            public String getRawValue() { return this.rawValue != null ? this.rawValue : String.valueOf(value); }
+
+            public DoubleLiteral(Double value, int lineNum) {
+                this.value = value;
+                this.rawValue = String.valueOf(value);
+                this.setLineNum(lineNum);
+            }
+
+            public DoubleLiteral(String rawValue, int lineNum) {
+                this.rawValue = rawValue;
+                this.value = Double.parseDouble(rawValue);
+                this.setLineNum(lineNum);
+            }
+            @Override
+            public void accept(ISemanticVisitor v) { v.visit(this); }
+        }
+
+        public static class True extends Base{
            public True(int lineNum){
                 this.setLineNum(lineNum);
            }
@@ -848,7 +814,7 @@ public class Ast {
             }
         }
 
-        public static class False extends T{
+        public static class False extends Base{
             public False(int lineNum){
                 this.setLineNum(lineNum);
             }
@@ -859,10 +825,9 @@ public class Ast {
             }
         }
 
-        public static class Str extends T{
-            private String value;
+        public static class Str extends Base{
+            private final String value;
             public String getValue() { return this.value; }
-            public void setValue(String value) { this.value = value; }
             public Str(String value,int lineNum){
                 this.value = value;
                 this.setLineNum(lineNum);
@@ -874,23 +839,13 @@ public class Ast {
             }
         }
 
-        public static class Id extends T {
-            private String id;
+        public static class Id extends Base {
+            private final String id;
             public String getId() { return this.id; }
-            public void setId(String id) { this.id = id; }
-            private Type.T type;
-            public Type.T getType() { return this.type; }
-            public void setType(Type.T type) { this.type = type; }
 
             public Id(String id, int lineNum)
             {
                 this.id = id;
-                this.setLineNum(lineNum);
-            }
-
-            public Id(String id, Type.T type, int lineNum) {
-                this.id = id;
-                this.type = type;
                 this.setLineNum(lineNum);
             }
 
@@ -901,18 +856,12 @@ public class Ast {
         }
 
         // 数组访问表达式: arr[index]
-        public static class ArrayAccess extends T {
-            private String arrayName;
+        public static class ArrayAccess extends Base {
+            private final String arrayName;
             public String getArrayName() { return this.arrayName; }
-            public void setArrayName(String arrayName) { this.arrayName = arrayName; }
-            private Expr.T index;
-            public Expr.T getIndex() { return this.index; }
-            public void setIndex(Expr.T index) { this.index = index; }
-            private Type.T elementType;
-            public Type.T getElementType() { return this.elementType; }
-            public void setElementType(Type.T elementType) { this.elementType = elementType; }
-
-            public ArrayAccess(String arrayName, Expr.T index, int lineNum) {
+            private final Expr.Base index;
+            public Expr.Base getIndex() { return this.index; }
+            public ArrayAccess(String arrayName, Expr.Base index, int lineNum) {
                 this.arrayName = arrayName;
                 this.index = index;
                 this.setLineNum(lineNum);
@@ -925,10 +874,9 @@ public class Ast {
         }
 
         // 数组长度表达式: arr.length
-        public static class ArrayLength extends T {
-            private String arrayName;
+        public static class ArrayLength extends Base {
+            private final String arrayName;
             public String getArrayName() { return this.arrayName; }
-            public void setArrayName(String arrayName) { this.arrayName = arrayName; }
 
             public ArrayLength(String arrayName, int lineNum) {
                 this.arrayName = arrayName;
@@ -945,45 +893,77 @@ public class Ast {
 
 
     public static class Method {
-        public static abstract class T {
-            private int lineNum;
-            public int getLineNum() { return this.lineNum; }
-            public void setLineNum(int lineNum) { this.lineNum = lineNum; }
+        public static abstract class Base extends Node {
             public abstract void accept(ISemanticVisitor v);
         }
 
-        public static class MethodSingle extends T {
-            private Ast.Type.T retType;
-            public Ast.Type.T getRetType() { return this.retType; }
-            public void setRetType(Ast.Type.T retType) { this.retType = retType; }
-            private String id;
+        public static class MethodSingle extends Base {
+            private final Ast.Type.Base retType;
+            public Ast.Type.Base getRetType() { return this.retType; }
+            private final String id;
             public String getId() { return this.id; }
-            public void setId(String id) { this.id = id; }
-            private ArrayList<Declare.T> formals;
-            public ArrayList<Declare.T> getFormals() { return this.formals; }
-            public void setFormals(ArrayList<Declare.T> formals) { this.formals = formals; }
-            private ArrayList<Declare.T> locals;
-            public ArrayList<Declare.T> getLocals() { return this.locals; }
-            public void setLocals(ArrayList<Declare.T> locals) { this.locals = locals; }
-            private ArrayList<Stmt.T> stms;
-            public ArrayList<Stmt.T> getStms() { return this.stms; }
-            public void setStms(ArrayList<Stmt.T> stms) { this.stms = stms; }
-            private Ast.Stmt.T retExp;
-            public Ast.Stmt.T getRetExp() { return this.retExp; }
-            public void setRetExp(Ast.Stmt.T retExp) { this.retExp = retExp; }
+            private final ArrayList<Declare.Base> formals;
+            public ArrayList<Declare.Base> getFormals() { return this.formals; }
+            private final ArrayList<Declare.Base> locals;
+            public ArrayList<Declare.Base> getLocals() { return this.locals; }
+            private final ArrayList<Stmt.Base> stms;
+            public ArrayList<Stmt.Base> getStms() { return this.stms; }
+            private final Ast.Stmt.Base retExp;
+            public Ast.Stmt.Base getRetExp() { return this.retExp; }
 
-            public MethodSingle(Ast.Type.T  retType, String id,
-                                ArrayList<Declare.T> formals,
-                                ArrayList<Declare.T> locals,
-                                ArrayList<Stmt.T> stms,
-                                Ast.Stmt.T retExp,int lineNum) {
+            public MethodSingle(Ast.Type.Base  retType, String id,
+                                ArrayList<Declare.Base> formals,
+                                ArrayList<Stmt.Base> stms,
+                                Ast.Stmt.Base retExp,int lineNum) {
                 this.retType = retType;
                 this.id = id;
                 this.formals = formals;
-                this.locals = locals;
+                this.locals = collectDeclarations(stms);
                 this.stms = stms;
                 this.retExp = retExp;
                 this.setLineNum(lineNum);
+            }
+
+            /**
+             * 按源码顺序收集方法体内所有变量声明。
+             *
+             * <p>声明本身留在块结构里（{@link Stmt.VarDecl}），这里只提供一个派生的扁平视图，
+             * 供需要方法级槽位列表的后端使用。语义分析不使用它——作用域可见性由
+             * 作用域栈决定，而不是由这张平坦表决定。</p>
+             */
+            private static ArrayList<Declare.Base> collectDeclarations(ArrayList<Stmt.Base> stms) {
+                ArrayList<Declare.Base> declarations = new ArrayList<Declare.Base>();
+                collectDeclarations(stms, declarations);
+                return declarations;
+            }
+
+            private static void collectDeclarations(java.util.List<Stmt.Base> stms,
+                                                    ArrayList<Declare.Base> out) {
+                if (stms == null) {
+                    return;
+                }
+                for (Stmt.Base stmt : stms) {
+                    collectDeclarations(stmt, out);
+                }
+            }
+
+            private static void collectDeclarations(Stmt.Base stmt, ArrayList<Declare.Base> out) {
+                if (stmt instanceof Stmt.VarDecl) {
+                    out.add(((Stmt.VarDecl) stmt).getDeclaration());
+                } else if (stmt instanceof Stmt.Block) {
+                    collectDeclarations(((Stmt.Block) stmt).getStmts(), out);
+                } else if (stmt instanceof Stmt.If) {
+                    Stmt.If node = (Stmt.If) stmt;
+                    collectDeclarations(node.getThenStmt(), out);
+                    collectDeclarations(node.getElseStmt(), out);
+                } else if (stmt instanceof Stmt.While) {
+                    collectDeclarations(((Stmt.While) stmt).getBody(), out);
+                } else if (stmt instanceof Stmt.For) {
+                    Stmt.For node = (Stmt.For) stmt;
+                    collectDeclarations(node.getInit(), out);
+                    collectDeclarations(node.getBody(), out);
+                    collectDeclarations(node.getUpdate(), out);
+                }
             }
 
             @Override

@@ -1,0 +1,22 @@
+class Matrix {
+    int sum(int a[][]) {
+        int total = 0;
+        int i;
+        int j;
+        for (i = 0; i < a.rows; i++) {
+            for (j = 0; j < a.cols; j++) {
+                total += a[i][j];
+            }
+        }
+        return total;
+    }
+
+    void main() {
+        int rows = 2;
+        int a[rows][3];
+        a[0][2] = 7;
+        a[1][0] = 10;
+        a[1][0]++;
+        printf("%d x %d = %d", a.length, a.cols, sum(a));
+    }
+}

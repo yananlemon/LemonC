@@ -156,6 +156,13 @@ public String id;
             public String toString() { return "@double[]"; }
         }
 
+        public static class StringArray extends T {
+            public void accept(site.ilemon.codegen.Visitor v) { v.visit(this); }
+@Override
+            public TypeKind getKind() { return TypeKind.STRING_ARRAY; }
+            @Override
+            public String toString() { return "@String[]"; }
+        }
         public static class BoolArray extends T {
             public void accept(site.ilemon.codegen.Visitor v) { v.visit(this); }
 @Override
@@ -185,6 +192,7 @@ public Type.T type;
     //Stmt
     public static class Stmt {
         public static abstract class T {
+            public site.ilemon.source.SourceSpan origin = site.ilemon.source.SourceSpan.UNKNOWN;
             public abstract void accept(site.ilemon.codegen.Visitor v);
         }
 
@@ -240,6 +248,18 @@ public Label l;
 }
 
         public static class Irem extends T {
+            public void accept(site.ilemon.codegen.Visitor v) { v.visit(this); }
+}
+
+        public static class Ineg extends T {
+            public void accept(site.ilemon.codegen.Visitor v) { v.visit(this); }
+}
+
+        public static class Fneg extends T {
+            public void accept(site.ilemon.codegen.Visitor v) { v.visit(this); }
+}
+
+        public static class Dneg extends T {
             public void accept(site.ilemon.codegen.Visitor v) { v.visit(this); }
 }
 
@@ -413,6 +433,10 @@ public String name;
             public void accept(site.ilemon.codegen.Visitor v) { v.visit(this); }
 }
 
+        public static class Vreturn extends T {
+            public void accept(site.ilemon.codegen.Visitor v) { v.visit(this); }
+}
+
         public static class Istore extends T {
             public void accept(site.ilemon.codegen.Visitor v) { v.visit(this); }
 public int index;
@@ -538,11 +562,17 @@ public Type.T elementType;
 
         // int数组加载: iaload
         public static class Iaload extends T {
+            public final boolean reference;
+            public Iaload() { this(false); }
+            public Iaload(boolean reference) { this.reference = reference; }
             public void accept(site.ilemon.codegen.Visitor v) { v.visit(this); }
 }
 
         // int数组存储: iastore
         public static class Iastore extends T {
+            public final boolean reference;
+            public Iastore() { this(false); }
+            public Iastore(boolean reference) { this.reference = reference; }
             public void accept(site.ilemon.codegen.Visitor v) { v.visit(this); }
 }
 

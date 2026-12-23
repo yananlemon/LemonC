@@ -1,0 +1,33 @@
+class BackpatchDemo {
+    bool mark(int n, bool value) {
+        printf("%d ", n);
+        return value;
+    }
+
+    bool choose(bool a, bool b) {
+        return !(a && b) || (a && !b);
+    }
+
+    void main() {
+        int total = 0;
+        int i;
+        for (i = 0; i < 4; i++) {
+            if (i == 1) { continue; }
+            int j = 0;
+            while (j < 3) {
+                j++;
+                if (j == 2) { continue; }
+                if (i == 3) { break; }
+                total += i + j;
+            }
+        }
+        bool values[2];
+        values[0] = mark(1, false) && mark(2, true);
+        values[1] = mark(3, true) || mark(4, false);
+        if (choose(values[0], values[1])) {
+            printf("total=%d\n", total);
+        } else {
+            printf("unexpected\n");
+        }
+    }
+}

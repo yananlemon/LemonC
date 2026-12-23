@@ -7,6 +7,8 @@ import site.ilemon.semantic.SemanticVisitor;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 import static org.junit.Assert.*;
 
@@ -75,7 +77,7 @@ public class TranslatorVisitorTest {
     @Test
     public void testDoubleDispatchExprAcceptExists() {
         // 验证表达式节点的 accept 方法存在
-        Ast.Expr.Number num = new Ast.Expr.Number(new Ast.Type.Int(), 42, 1);
+        Ast.Expr.IntLiteral num = new Ast.Expr.IntLiteral(42, 1);
         Ast.Expr.Add add = new Ast.Expr.Add(num, num, 1);
         Ast.Expr.Sub sub = new Ast.Expr.Sub(num, num, 1);
         Ast.Expr.Mul mul = new Ast.Expr.Mul(num, num, 1);
@@ -107,7 +109,7 @@ public class TranslatorVisitorTest {
     @Test
     public void testDoubleDispatchCompareExprAcceptExists() {
         // 验证比较表达式节点的 accept 方法存在
-        Ast.Expr.Number num = new Ast.Expr.Number(new Ast.Type.Int(), 1, 1);
+        Ast.Expr.IntLiteral num = new Ast.Expr.IntLiteral(1, 1);
         Ast.Expr.GT gt = new Ast.Expr.GT(num, num, 1);
         Ast.Expr.LT lt = new Ast.Expr.LT(num, num, 1);
         Ast.Expr.GTE gte = new Ast.Expr.GTE(num, num, 1);
@@ -126,8 +128,8 @@ public class TranslatorVisitorTest {
     @Test
     public void testDoubleDispatchStmtAcceptExists() {
         // 验证语句节点的 accept 方法存在
-        Ast.Expr.Id id = new Ast.Expr.Id("x", new Ast.Type.Int(), 1);
-        Ast.Expr.Number num = new Ast.Expr.Number(new Ast.Type.Int(), 1, 1);
+        Ast.Expr.Id id = new Ast.Expr.Id("x", 1);
+        Ast.Expr.IntLiteral num = new Ast.Expr.IntLiteral(1, 1);
         Ast.Stmt.Assign assign = new Ast.Stmt.Assign(id, num, 1);
         
         assertNotNull("Assign语句应存在", assign);
@@ -161,18 +163,81 @@ public class TranslatorVisitorTest {
         assertNotNull(visitor.prog);
     }
 
+    @Test
+    public void testTranslateHexadecimalAndOctalIntegerLiterals() throws IOException {
+        File sourceFile = writeSource("LegacyRadix",
+                "class LegacyRadix {\n" +
+                "    void main() {\n" +
+                "        int hex;\n" +
+                "        int octal;\n" +
+                "        hex = 0x2A;\n" +
+                "        octal = 077;\n" +
+                "    }\n" +
+                "}\n");
+
+        TranslatorVisitor visitor = translate(sourceFile);
+        boolean hasHexValue = false;
+        boolean hasOctalValue = false;
+        for (site.ilemon.codegen.ast.Ast.Method.MethodSingle method : visitor.prog.mainClass.methods) {
+            for (site.ilemon.codegen.ast.Ast.Stmt.T statement : method.stms) {
+                if (statement instanceof site.ilemon.codegen.ast.Ast.Stmt.Ldc) {
+                    Object value = ((site.ilemon.codegen.ast.Ast.Stmt.Ldc) statement).i;
+                    hasHexValue |= Integer.valueOf(42).equals(value);
+                    hasOctalValue |= Integer.valueOf(63).equals(value);
+                }
+            }
+        }
+        assertTrue("legacy translator should decode hexadecimal literals", hasHexValue);
+        assertTrue("legacy translator should decode octal literals", hasOctalValue);
+    }
+
+    @Test
+    public void testTranslateInitializedAndBlockLocalDeclarations() throws IOException {
+        File sourceFile = writeSource("LegacyBlockDeclarations",
+                "class LegacyBlockDeclarations {\n" +
+                "    void main() {\n" +
+                "        int x = 1;\n" +
+                "        { int y = x + 1; printf(\"%d\", y); }\n" +
+                "    }\n" +
+                "}\n");
+
+        TranslatorVisitor visitor = translate(sourceFile);
+
+        assertNotNull(visitor.prog);
+        assertTrue("both locals need JVM slots", visitor.prog.mainClass.methods.get(0).index >= 2);
+    }
+
+    @Test(expected = site.ilemon.exception.CompilerException.class)
+    public void compatibilityAdapterRejectsIsolatedControlFlowFragments() throws IOException {
+        TranslatorVisitor visitor = translate("examples/If01.lemon");
+        visitor.visit(new Ast.Stmt.Break(1));
+    }
+
     // ==================== 辅助方法 ====================
 
     private TranslatorVisitor translate(String filename) throws IOException {
-        Lexer lexer = new Lexer(new File(filename));
+        return translate(new File(filename));
+    }
+
+    private TranslatorVisitor translate(File sourceFile) throws IOException {
+        Lexer lexer = new Lexer(sourceFile);
         Parser parser = new Parser(lexer);
-        Ast.Program.T prog = parser.parse();
+        Ast.Program.Base prog = parser.parse();
         SemanticVisitor semantic = new SemanticVisitor();
         semantic.visit(prog);
         
-        TranslatorVisitor visitor = new TranslatorVisitor();
+        TranslatorVisitor visitor = new TranslatorVisitor(semantic.getResult());
         visitor.visit(prog);
         
         return visitor;
+    }
+
+    private File writeSource(String className, String source) throws IOException {
+        File directory = new File("test_tmp");
+        directory.mkdirs();
+        File file = new File(directory, className + ".lemon");
+        Files.write(file.toPath(), source.getBytes(StandardCharsets.UTF_8));
+        file.deleteOnExit();
+        return file;
     }
 }
