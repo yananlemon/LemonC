@@ -9,5 +9,7 @@
 # Binary artifacts must never be line-ending normalized.
 *.jar binary
 *.png binary
+*.ico binary
+*.gif binary
 *.class binary
 *.exe binary

@@ -241,5 +241,3 @@ public:
         fit();viewport()->update();
     }
 };
-
-

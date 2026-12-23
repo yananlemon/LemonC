@@ -8,9 +8,9 @@
 > 当前评分与事实请看 [`LEMONC_FULL_REVIEW.md`](LEMONC_FULL_REVIEW.md)、
 > [`ARCHITECTURE.md`](ARCHITECTURE.md) 和源码。
 
-> **审查日期**: 2026-07-07  
-> **审查对象**: LemonC 编译器全部源代码  
-> **审查者**: AI Compiler Review (基于编译原理龙书 / 虎书 / 鲸书标准)  
+> **审查日期**: 2026-07-07<br>
+> **审查对象**: LemonC 编译器全部源代码<br>
+> **审查者**: AI Compiler Review (基于编译原理龙书 / 虎书 / 鲸书标准)<br>
 > **最终评分**: **84 / 100**
 
 ---

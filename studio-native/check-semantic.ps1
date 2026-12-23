@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $inputFile = Get-Item -LiteralPath $Source
 if ($inputFile.PSIsContainer -or $inputFile.Extension -ne '.lemon') { throw 'Expected a .lemon source file' }
-$jar = Join-Path $PSScriptRoot '../target/LemonC-0.1-beta-jar-with-dependencies.jar'
+$jar = Join-Path $PSScriptRoot '../target/LemonC-0.2.0-jar-with-dependencies.jar'
 if (!(Test-Path -LiteralPath $jar -PathType Leaf)) { throw 'Build LemonC first with mvn package' }
 $exe = (Get-Command $Java -CommandType Application | Select-Object -First 1).Source
 $base = [IO.Path]::GetTempPath()

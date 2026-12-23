@@ -62,7 +62,7 @@ public class IrInstruction {
             sb.append(result.toString()).append(" = ");
         }
         sb.append(opcode.name());
-        
+
         if (type != null) {
             sb.append("_").append(type.name());
         }

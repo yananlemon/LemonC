@@ -101,7 +101,7 @@ F5 运行后打开「执行回放」。实时暂停和历史回放共用这两�
 ```powershell
 Push-Location studio-native
 try {
-    java -jar ../target/LemonC-0.1-beta-jar-with-dependencies.jar Lexer.lemon --run-vm
+    java -jar ../target/LemonC-0.2.0-jar-with-dependencies.jar Lexer.lemon --run-vm
 } finally {
     Pop-Location
 }
@@ -137,7 +137,7 @@ try {
 从仓库根目录运行下面的 PowerShell 命令可用 JVM 分析其他文件。保留编译产物，在目标目录中将待分析的源文本副本命名为 `Parser.lemon`，不要覆盖仓库里的解析器源码。
 
 ```powershell
-$jar = (Resolve-Path target/LemonC-0.1-beta-jar-with-dependencies.jar).Path
+$jar = (Resolve-Path target/LemonC-0.2.0-jar-with-dependencies.jar).Path
 $work = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
 Copy-Item studio-native/Parser.lemon $work
 Copy-Item examples/Fib.lemon $work
@@ -196,7 +196,7 @@ mvn package
 
 ```powershell
 $compiler = Read-Host 'stage2.lbc path'
-$cli = @('-cp', 'target/LemonC-0.1-beta-jar-with-dependencies.jar', 'site.ilemon.bootstrap.Bootstrap')
+$cli = @('-cp', 'target/LemonC-0.2.0-jar-with-dependencies.jar', 'site.ilemon.bootstrap.Bootstrap')
 java @cli $compiler examples/Fib.lemon --ir
 java @cli $compiler examples/Fib.lemon --run
 ```
@@ -228,7 +228,7 @@ mvn package
 
 ```powershell
 $dir = Read-Host '验证脚本输出的 Artifacts 目录'
-$cli = @('-Xmx768m', '-cp', 'target/LemonC-0.1-beta-jar-with-dependencies.jar',
+$cli = @('-Xmx768m', '-cp', 'target/LemonC-0.2.0-jar-with-dependencies.jar',
          'site.ilemon.bootstrap.LemonToolchain', "$dir/front2.lbc", "$dir/back2.lbc")
 java @cli examples/Fib.lemon --run
 java @cli examples/Fib.lemon "$dir/Fib.lbc"

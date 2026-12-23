@@ -80,12 +80,12 @@ break、两种 continue 目标、短路调用、布尔数组、布尔实参与�
 
 ```sh
 mvn clean package -DargLine=-Dfile.encoding=UTF-8
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar examples/BackpatchDemo.lemon --run-vm --no-optimize --dump-backpatch --dump-ir --dump-cfg
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/BackpatchDemo.lemon --run-vm --no-optimize --dump-backpatch --dump-ir --dump-cfg
 ```
 
 完整检查管线可用 `--pipeline --no-optimize`，包含 tokens、Typed-AST、回填、CFG、IR、VM 字节码和输出。
 `--dump-cfg` 输出 DOT 文本，可以交给 Graphviz 渲染；它不是应用内交互图。
-版本号仍保持 0.1-beta；完成这一阶段不等于已经发布 1.0。
+版本号仍保持 0.2.0；完成这一阶段不等于已经发布 1.0。
 
 日志中每条链带方法名和编号，单节点建链还带基本块、块内指令下标（从 0 开始）与源码范围：
 

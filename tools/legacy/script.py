@@ -11,7 +11,7 @@ files = [
 for file in files:
     with open(file, 'r', encoding='utf-8') as f:
         content = f.read()
-    
+
     if 'void visit(Ast.Expr.UnaryMinus' in content:
         continue
 
@@ -32,7 +32,7 @@ for file in files:
                 if in_method and braces == 0:
                     end_idx = i + 1
                     break
-        
+
         # Now construct the method based on the class
         method = '\n\n    @Override\n    public void visit(Ast.Expr.UnaryMinus obj) {\n'
         if 'AstOptimizer' in file:
@@ -82,7 +82,7 @@ for file in files:
         }
 '''
         method += '    }'
-        
+
         new_content = content[:end_idx] + method + content[end_idx:]
         with open(file, 'w', encoding='utf-8') as f:
             f.write(new_content)

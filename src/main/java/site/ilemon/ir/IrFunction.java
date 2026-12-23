@@ -12,7 +12,7 @@ public class IrFunction {
     private List<IrValue> parameters;
     private List<IrType> parameterTypes;
     private List<IrBlock> blocks;
-    
+
     // 该函数中使用的最大虚拟寄存器编号（用于分配 localDataSize）
     private int maxVRegId = -1;
 
@@ -26,7 +26,7 @@ public class IrFunction {
     public String getName() { return name; }
     public IrType getReturnType() { return returnType; }
     public void setReturnType(IrType returnType) { this.returnType = returnType; }
-    
+
     public List<IrValue> getParameters() { return parameters; }
     public List<IrType> getParameterTypes() { return parameterTypes; }
     public void addParameter(IrValue param) {

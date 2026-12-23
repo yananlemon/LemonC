@@ -18,7 +18,7 @@ public class IrProgram {
     public void setClassName(String className) { this.className = className; }
 
     public List<IrFunction> getFunctions() { return functions; }
-    
+
     public void addFunction(IrFunction function) {
         this.functions.add(function);
     }

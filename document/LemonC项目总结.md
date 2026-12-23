@@ -154,10 +154,10 @@ IrProgram -> IrFunction -> IrBlock -> IrInstruction
 mvn clean package
 mvn clean test
 
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar examples/MulTable.lemon
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/MulTable.lemon
 java -cp target/lemonc MulTable
 
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar \
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar \
   examples/ReliabilityCanary.lemon --pipeline
 ```
 

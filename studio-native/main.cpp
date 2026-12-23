@@ -1136,7 +1136,7 @@ class Studio:public QWidget{
 public:
     Studio(bool gl,bool check):smoke(check){
         setWindowTitle("Lemon Studio   /   LemonC");resize(1480,920);setMinimumSize(960,600);
-        setObjectName("studio");setWindowIcon(glyph("lemon"));
+        setObjectName("studio");
         auto v=column(this);
         auto bar=new QMenuBar;v->addWidget(bar);
         auto fm=bar->addMenu("文件(&F)"),em=bar->addMenu("编辑(&E)"),vmMenu=bar->addMenu("查看(&V)"),bm=bar->addMenu("编译(&B)"),dm=bar->addMenu("调试(&D)"),wm=bar->addMenu("窗口(&W)"),help=bar->addMenu("帮助(&H)");
@@ -1352,13 +1352,13 @@ public:
 };
 int main(int argc,char**argv){
     QSurfaceFormat format;format.setSamples(4);QSurfaceFormat::setDefaultFormat(format);QApplication app(argc,argv);app.setStyle("Fusion");app.setStyleSheet(theme);
+    app.setApplicationVersion(LEMON_VERSION);
+    app.setWindowIcon(QIcon(":/lemonc.png"));
     bool smoke=app.arguments().contains("--test");
+    if(smoke && app.windowIcon().pixmap(32,32).isNull()) return 91;
     QOpenGLContext probe;
     bool gl=QFileInfo::exists(dir()+"/runtime/bin/java.exe") && !app.arguments().contains("--raster")&&probe.create()&&probe.format().majorVersion()>=2;
     Studio window(gl,smoke);window.show();
     if(smoke)QTimer::singleShot(25000,[]{QCoreApplication::exit(5);});
     return app.exec();
 }
-
-
-

@@ -20,7 +20,7 @@ public class IrToVmTranslator {
 
     private IrProgram program;
     private Script script;
-    
+
     private List<Instruction> instrStream = new ArrayList<Instruction>();
     private Map<String, Integer> labelToPc = new HashMap<String, Integer>();
     private List<LabelFixup> fixups = new ArrayList<LabelFixup>();
@@ -53,11 +53,11 @@ public class IrToVmTranslator {
 
         VmFunction[] vmFuncs = new VmFunction[program.getFunctions().size()];
         int funcIndex = 0;
-        
+
         for (IrFunction irFunc : program.getFunctions()) {
             funcNameToIndex.put(irFunc.getName(), funcIndex++);
         }
-        
+
         funcIndex = 0;
 
         for (IrFunction irFunc : program.getFunctions()) {
@@ -98,7 +98,7 @@ public class IrToVmTranslator {
         Instruction[] instrArray = new Instruction[instrStream.size()];
         instrStream.toArray(instrArray);
         script.setInstrStream(instrArray);
-        
+
         script.setMainFuncName("main");
 
         return script;
@@ -128,7 +128,7 @@ public class IrToVmTranslator {
         int totalVRegs = currentFunction.getUsedVRegCount();
         int localDataSize = totalVRegs - paramCount;
         if (localDataSize < 0) localDataSize = 0;
-        
+
         if (id < paramCount) {
             // 参数
             return Value.ofStackRef(-(localDataSize + 1 + paramCount - id));
@@ -188,7 +188,7 @@ public class IrToVmTranslator {
             case I2F: translateConvert(instr, Opcode.I2F); break;
             case I2D: translateConvert(instr, Opcode.I2D); break;
             case F2D: translateConvert(instr, Opcode.F2D); break;
-            
+
             // 比较指令在 VM 中没有直接产生布尔值的对应指令，我们需要展开为跳转+赋值
             case EQ: translateCompare(instr, Opcode.JE); break;
             case NE: translateCompare(instr, Opcode.JNE); break;
@@ -359,7 +359,7 @@ public class IrToVmTranslator {
 
     private void translateBinary(IrInstruction instr, Opcode vmOp) {
         Value dest = mapVReg(instr.getResult().getId());
-        
+
         Instruction mov = new Instruction(Opcode.MOV);
         mov.getOperands().add(dest);
         mov.getOperands().add(mapConstOrVReg(instr.getOperands().get(0)));

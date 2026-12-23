@@ -243,7 +243,7 @@ class Example {
 在项目根目录执行 `mvn test` 运行全量测试。执行 `mvn package` 后，可用 PowerShell 复核[结构体示例](../studio-native/Students.lemon)。
 
 ```powershell
-$jar = "target/LemonC-0.1-beta-jar-with-dependencies.jar"
+$jar = "target/LemonC-0.2.0-jar-with-dependencies.jar"
 java -jar $jar studio-native/Students.lemon --run-vm
 java -jar $jar studio-native/Students.lemon
 java -cp target/lemonc Students

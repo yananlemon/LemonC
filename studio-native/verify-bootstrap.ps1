@@ -3,7 +3,7 @@
 param([string]$Java = 'java')
 $ErrorActionPreference = 'Stop'
 $target = Join-Path $PSScriptRoot '../target'
-$jar = Join-Path $target 'LemonC-0.1-beta-jar-with-dependencies.jar'
+$jar = Join-Path $target 'LemonC-0.2.0-jar-with-dependencies.jar'
 if (!(Test-Path -LiteralPath $jar -PathType Leaf)) { throw 'Run mvn package first' }
 $source = Join-Path $PSScriptRoot 'GenerateIR.lemon'
 $work = New-Item -ItemType Directory -Path (Join-Path $target ('bootstrap-' + [guid]::NewGuid().ToString('N')))

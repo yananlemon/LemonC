@@ -6,7 +6,7 @@
 
 	<groupId>site.ilemon.compiler</groupId>
 	<artifactId>LemonC</artifactId>
-	<version>0.1-beta</version>
+	<version>0.2.0</version>
 
 	<name>LemonC</name>
 

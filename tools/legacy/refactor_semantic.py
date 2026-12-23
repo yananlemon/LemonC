@@ -75,10 +75,10 @@ while i < len(lines):
         continue
     elif '&& this.currType.getKind() != TypeKind.FLOAT' in line:
         # this is part of printf float check
-        # It was preceded by another line. 
+        # It was preceded by another line.
         # Actually it's easier to manually replace the printf block.
         pass
-    
+
     new_lines.append(line)
     i += 1
 

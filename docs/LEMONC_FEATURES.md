@@ -21,22 +21,22 @@ Lemon source (.lemon)
 命令行入口：
 
 ```bash
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar examples/HelloWorld.lemon
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/HelloWorld.lemon
 java -cp target/lemonc HelloWorld
 ```
 
 运行 LemonVM 后端：
 
 ```bash
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar examples/HelloWorld.lemon --run-vm
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/HelloWorld.lemon --run-vm
 ```
 
 可选教学输出：
 
 ```bash
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar examples/ModTest.lemon --dump-tokens --dump-ast --dump-ir
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar examples/ModTest.lemon --target vm --dump-vm-bytecode
-java -jar target/LemonC-0.1-beta-jar-with-dependencies.jar examples/ModTest.lemon --pipeline
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/ModTest.lemon --dump-tokens --dump-ast --dump-ir
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/ModTest.lemon --target vm --dump-vm-bytecode
+java -jar target/LemonC-0.2.0-jar-with-dependencies.jar examples/ModTest.lemon --pipeline
 ```
 
 ## 2. 类与 main 方法
